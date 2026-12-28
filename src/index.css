@@ -67,6 +67,13 @@ body,
   -moz-osx-font-smoothing: grayscale;
 }
 
+html.tray-menu-root,
+html.tray-menu-root body,
+html.tray-menu-root #root {
+  background-color: transparent !important;
+  overflow: hidden;
+}
+
 /* Scrollbar styling */
 ::-webkit-scrollbar {
   width: 6px;

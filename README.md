@@ -96,8 +96,8 @@ Inspect every masked item side-by-side (masked preview vs. actual outbound paylo
 
 ### Windows 10 / 11 (x64) Desktop App (Recommended — No Node.js Needed)
 Download the latest release from [GitHub Releases](https://github.com/crazyxw6/NoriLess/releases/latest):
-- **`NoriLess_0.2.3_x64-portable.zip`** (**~5.5 MB**) — unzip and double-click `NoriLess.exe` (no install needed)
-- **`NoriLess_0.2.3_x64-setup.exe`** (**~4.4 MB**) — lightweight installer (recommended if you want a desktop shortcut or use an older Windows 10 build missing WebView2)
+- **`NoriLess_0.2.4_x64-portable.zip`** (**~5.5 MB**) — unzip and double-click `NoriLess.exe` (no install needed)
+- **`NoriLess_0.2.4_x64-setup.exe`** (**~4.4 MB**) — lightweight installer (recommended if you want a desktop shortcut or use an older Windows 10 build missing WebView2)
 
 > **Windows tips for first launch:**
 > - Works on both **Windows 10 & Windows 11 (64-bit)**. Windows 11 includes WebView2 out of the box.

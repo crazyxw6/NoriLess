@@ -6,15 +6,124 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+use tauri::{
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, WindowEvent,
+};
 use tokio::sync::Mutex;
 use tokio::task::AbortHandle;
 use url::Url;
 
 const MAX_BODY_BYTES: usize = 25 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 5;
+
+#[cfg(windows)]
+mod win_dwm {
+    use std::ffi::c_void;
+    use tauri::WebviewWindow;
+    use winreg::enums::HKEY_LOCAL_MACHINE;
+    use winreg::RegKey;
+
+    #[repr(C)]
+    struct Margins {
+        cx_left_width: i32,
+        cx_right_width: i32,
+        cy_top_height: i32,
+        cy_bottom_height: i32,
+    }
+
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: isize,
+            dw_attribute: u32,
+            pv_attribute: *const c_void,
+            cb_attribute: u32,
+        ) -> i32;
+        fn DwmExtendFrameIntoClientArea(hwnd: isize, p_mar_inset: *const Margins) -> i32;
+    }
+
+    const DWMWA_NCRENDERING_POLICY: u32 = 2;
+    const DWMNCRP_ENABLED: i32 = 2;
+    const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+    const DWMWA_BORDER_COLOR: u32 = 34;
+    const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
+
+    fn windows_build_number() -> u32 {
+        let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+        hklm.open_subkey("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion")
+            .ok()
+            .and_then(|key| key.get_value::<String, _>("CurrentBuildNumber").ok())
+            .and_then(|s| s.trim().parse::<u32>().ok())
+            .unwrap_or(0)
+    }
+
+    pub fn set_immersive_dark_mode(win: &WebviewWindow, dark: bool) {
+        if let Ok(hwnd) = win.hwnd() {
+            let h = hwnd.0 as isize;
+            let val: i32 = if dark { 1 } else { 0 };
+            unsafe {
+                let _ = DwmSetWindowAttribute(
+                    h,
+                    DWMWA_USE_IMMERSIVE_DARK_MODE,
+                    (&val as *const i32).cast::<c_void>(),
+                    std::mem::size_of::<i32>() as u32,
+                );
+            }
+        }
+    }
+
+    pub fn apply_frameless_style(win: &WebviewWindow) {
+        let is_win11_or_newer = windows_build_number() >= 22000;
+
+        if !is_win11_or_newer {
+            // Windows 10 (build < 22000): tao's `decorations: false, shadow: true` retains
+            // WS_CAPTION | WS_THICKFRAME and shrinks the client area via WM_NCCALCSIZE, causing
+            // DWM to paint a bright 1px white/gray active border on focus.
+            // Strip tao's shadow frame first, then re-attach soft native shadow via DWM.
+            let _ = win.set_shadow(false);
+        }
+
+        if let Ok(hwnd) = win.hwnd() {
+            let h = hwnd.0 as isize;
+            unsafe {
+                let dark: i32 = 1;
+                let _ = DwmSetWindowAttribute(
+                    h,
+                    DWMWA_USE_IMMERSIVE_DARK_MODE,
+                    (&dark as *const i32).cast::<c_void>(),
+                    std::mem::size_of::<i32>() as u32,
+                );
+
+                if is_win11_or_newer {
+                    let color_none: u32 = DWMWA_COLOR_NONE;
+                    let _ = DwmSetWindowAttribute(
+                        h,
+                        DWMWA_BORDER_COLOR,
+                        (&color_none as *const u32).cast::<c_void>(),
+                        std::mem::size_of::<u32>() as u32,
+                    );
+                } else {
+                    let policy: i32 = DWMNCRP_ENABLED;
+                    let _ = DwmSetWindowAttribute(
+                        h,
+                        DWMWA_NCRENDERING_POLICY,
+                        (&policy as *const i32).cast::<c_void>(),
+                        std::mem::size_of::<i32>() as u32,
+                    );
+                    let margins = Margins {
+                        cx_left_width: 1,
+                        cx_right_width: 1,
+                        cy_top_height: 0,
+                        cy_bottom_height: 1,
+                    };
+                    let _ = DwmExtendFrameIntoClientArea(h, &margins);
+                }
+            }
+        }
+    }
+}
 
 #[derive(Default)]
 struct StreamRegistry {
@@ -539,6 +648,22 @@ async fn proxy_stream_abort(
     Ok(())
 }
 
+#[tauri::command]
+fn set_window_theme(app: AppHandle, dark: bool) {
+    #[cfg(windows)]
+    if let Some(win) = app.get_webview_window("main") {
+        win_dwm::set_immersive_dark_mode(&win, dark);
+    }
+    #[cfg(not(windows))]
+    let _ = (app, dark);
+}
+
+fn hide_tray_menu(app: &AppHandle) {
+    if let Some(menu_win) = app.get_webview_window("tray-menu") {
+        let _ = menu_win.hide();
+    }
+}
+
 fn show_main_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.unminimize();
@@ -547,33 +672,141 @@ fn show_main_window(app: &AppHandle) {
     }
 }
 
+fn position_and_show_tray_menu(app: &AppHandle, pos: PhysicalPosition<f64>) {
+    if let Some(menu_win) = app.get_webview_window("tray-menu") {
+        let size = menu_win
+            .outer_size()
+            .unwrap_or(PhysicalSize::new(216, 224));
+        let px = pos.x.round() as i32;
+        let py = pos.y.round() as i32;
+        let mut x = px - size.width as i32 + 24;
+        let mut y = py - size.height as i32 - 8;
+
+        let monitor = app
+            .available_monitors()
+            .ok()
+            .and_then(|list| {
+                list.into_iter().find(|m| {
+                    let mp = m.position();
+                    let ms = m.size();
+                    px >= mp.x
+                        && px < mp.x + ms.width as i32
+                        && py >= mp.y
+                        && py < mp.y + ms.height as i32
+                })
+            })
+            .or_else(|| menu_win.current_monitor().ok().flatten());
+
+        if let Some(m) = monitor {
+            let mp = m.position();
+            let ms = m.size();
+            let top_edge = py - mp.y < (ms.height as i32 / 3);
+            if top_edge {
+                y = py + 10;
+            }
+            let min_x = mp.x + 6;
+            let max_x = mp.x + ms.width as i32 - size.width as i32 - 6;
+            let min_y = mp.y + 6;
+            let max_y = mp.y + ms.height as i32 - size.height as i32 - 6;
+            if max_x >= min_x {
+                x = x.clamp(min_x, max_x);
+            }
+            if max_y >= min_y {
+                y = y.clamp(min_y, max_y);
+            }
+        }
+
+        let _ = menu_win.set_position(PhysicalPosition::new(x, y));
+        let _ = menu_win.show();
+        let _ = menu_win.set_focus();
+    }
+}
+
+#[tauri::command]
+fn tray_hide_menu(app: AppHandle) {
+    hide_tray_menu(&app);
+}
+
+#[tauri::command]
+fn tray_show_main(app: AppHandle) {
+    hide_tray_menu(&app);
+    show_main_window(&app);
+}
+
+#[tauri::command]
+fn tray_new_chat(app: AppHandle) {
+    hide_tray_menu(&app);
+    show_main_window(&app);
+    let _ = app.emit("noriless-tray-action", "new-chat");
+}
+
+#[tauri::command]
+fn tray_open_settings(app: AppHandle) {
+    hide_tray_menu(&app);
+    show_main_window(&app);
+    let _ = app.emit("noriless-tray-action", "open-settings");
+}
+
+#[tauri::command]
+fn tray_quit(app: AppHandle) {
+    app.exit(0);
+}
+
+#[allow(dead_code)]
+fn _keep_webview_window_import(_w: &WebviewWindow) {}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .manage(StreamRegistry::default())
         .setup(|app| {
-            let show_item = MenuItem::with_id(app, "show", "显示 NoriLess", true, None::<&str>)?;
-            let quit_item = MenuItem::with_id(app, "quit", "退出 NoriLess", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show_item, &quit_item])?;
+            // Apply Windows frameless DWM fix BEFORE showing main window (eliminates startup
+            // frame flash and the Windows 10 1px bright white border on focus).
+            if let Some(main_win) = app.get_webview_window("main") {
+                #[cfg(windows)]
+                win_dwm::apply_frameless_style(&main_win);
+                let _ = main_win.show();
+            }
+
+            // Build NoriLess-styled frameless transparent tray popup window.
+            let _ = WebviewWindowBuilder::new(
+                app,
+                "tray-menu",
+                WebviewUrl::App("index.html".into()),
+            )
+            .title("NoriLess Menu")
+            .initialization_script("window.__NORILESS_WINDOW__ = 'tray-menu';")
+            .inner_size(216.0, 224.0)
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .resizable(false)
+            .visible(false)
+            .build();
 
             let mut tray_builder = TrayIconBuilder::with_id("main-tray")
                 .tooltip("NoriLess — Thin, calm, less is more")
-                .menu(&menu)
                 .show_menu_on_left_click(false)
-                .on_menu_event(|app, event| match event.id().as_ref() {
-                    "show" => show_main_window(app),
-                    "quit" => app.exit(0),
-                    _ => {}
-                })
-                .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click {
+                .on_tray_icon_event(|tray, event| match event {
+                    TrayIconEvent::Click {
                         button: MouseButton::Left,
                         button_state: MouseButtonState::Up,
                         ..
-                    } = event
-                    {
+                    } => {
+                        hide_tray_menu(tray.app_handle());
                         show_main_window(tray.app_handle());
                     }
+                    TrayIconEvent::Click {
+                        button: MouseButton::Right,
+                        button_state: MouseButtonState::Up,
+                        position,
+                        ..
+                    } => {
+                        position_and_show_tray_menu(tray.app_handle(), position);
+                    }
+                    _ => {}
                 });
 
             if let Some(icon) = app.default_window_icon().cloned() {
@@ -582,17 +815,27 @@ pub fn run() {
             let _ = tray_builder.build(app)?;
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(|window, event| match (window.label(), event) {
+            ("tray-menu", WindowEvent::Focused(false)) => {
+                let _ = window.hide();
+            }
+            (_, WindowEvent::CloseRequested { api, .. }) => {
                 api.prevent_close();
                 let _ = window.hide();
             }
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             proxy_get_system_proxy,
             proxy_test,
             proxy_stream_start,
             proxy_stream_abort,
+            set_window_theme,
+            tray_hide_menu,
+            tray_show_main,
+            tray_new_chat,
+            tray_open_settings,
+            tray_quit,
         ])
         .run(tauri::generate_context!())
         .expect("error while running NoriLess desktop application");

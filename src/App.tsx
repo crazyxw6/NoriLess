@@ -22,6 +22,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { RedactionLogView } from './components/RedactionLogView';
 import { WindowControls } from './components/WindowControls';
 import { ACCENT_PALETTES } from './lib/defaults';
+import { isTauriRuntime } from './lib/api';
 import {
   exportConversationMarkdown,
   safeFilename,
@@ -54,6 +55,11 @@ function useEffectiveTheme(): 'light' | 'dark' {
     document.documentElement.style.setProperty('--accent', tone.accent);
     document.documentElement.style.setProperty('--accent-hover', tone.hover);
     document.documentElement.style.setProperty('--accent-soft', tone.soft);
+    if (isTauriRuntime()) {
+      void import('@tauri-apps/api/core')
+        .then(({ invoke }) => invoke('set_window_theme', { dark: effective === 'dark' }))
+        .catch(() => {});
+    }
   }, [effective, accentColor]);
 
   return effective;
@@ -134,7 +140,36 @@ export default function App() {
   const deleteMessage = useChatStore((s) => s.deleteMessage);
   const stopStreaming = useChatStore((s) => s.stopStreaming);
   const clearConversationMessages = useChatStore((s) => s.clearConversationMessages);
+  const setActiveView = useChatStore((s) => s.setActiveView);
   const setSettingsOpen = useChatStore((s) => s.setSettingsOpen);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    void (async () => {
+      try {
+        const { listen } = await import('@tauri-apps/api/event');
+        const un = await listen<string>('noriless-tray-action', (event) => {
+          if (!active) return;
+          if (event.payload === 'new-chat') {
+            setActiveView('chat');
+            createConversation();
+          } else if (event.payload === 'open-settings') {
+            setSettingsOpen(true);
+          }
+        });
+        if (active) unlisten = un;
+        else un();
+      } catch {
+        // ignore outside Tauri
+      }
+    })();
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [createConversation, setActiveView, setSettingsOpen]);
 
   const availableModels = useMemo(() => {
     const list = [];

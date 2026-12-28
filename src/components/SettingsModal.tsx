@@ -213,6 +213,12 @@ function ProvidersTab() {
   const [modelVisionDraft, setModelVisionDraft] = useState<'auto' | 'yes' | 'no'>('auto');
   const [modelReasoningDraft, setModelReasoningDraft] = useState<'auto' | 'yes' | 'no'>('auto');
 
+  // Cherry-style selectable model picker state (opened after Fetch Models)
+  const [fetchedModels, setFetchedModels] = useState<string[] | null>(null);
+  const [pickerSelected, setPickerSelected] = useState<Set<string>>(() => new Set());
+  const [pickerSearch, setPickerSearch] = useState('');
+  const [pickerFilter, setPickerFilter] = useState<'all' | 'new' | 'added'>('all');
+
   const selected = providers.find((p) => p.id === selectedId) ?? providers[0];
 
   useEffect(() => {
@@ -221,6 +227,10 @@ function ProvidersTab() {
     setModelSearch('');
     setEditingProviderName(false);
     setEditingModelId(null);
+    setFetchedModels(null);
+    setPickerSelected(new Set());
+    setPickerSearch('');
+    setPickerFilter('all');
     setHeadersOpen(false);
     setHeadersErr(null);
     setHeadersDraft(
@@ -229,6 +239,19 @@ function ProvidersTab() {
         : '',
     );
   }, [selectedId]);
+
+  useEffect(() => {
+    if (!fetchedModels) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setFetchedModels(null);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [fetchedModels]);
 
   const filteredModels = useMemo(() => {
     if (!selected) return [];
@@ -239,6 +262,36 @@ function ProvidersTab() {
       return m.toLowerCase().includes(q) || display.includes(q);
     });
   }, [selected, modelSearch]);
+
+  const addedModelSet = useMemo(
+    () => new Set(selected?.models ?? []),
+    [selected?.models],
+  );
+
+  const pickerStats = useMemo(() => {
+    if (!fetchedModels) return { total: 0, added: 0, unadded: 0 };
+    let added = 0;
+    for (const m of fetchedModels) {
+      if (addedModelSet.has(m)) added += 1;
+    }
+    return {
+      total: fetchedModels.length,
+      added,
+      unadded: fetchedModels.length - added,
+    };
+  }, [fetchedModels, addedModelSet]);
+
+  const visiblePickerModels = useMemo(() => {
+    if (!fetchedModels) return [];
+    const q = pickerSearch.trim().toLowerCase();
+    return fetchedModels.filter((m) => {
+      const isAdded = addedModelSet.has(m);
+      if (pickerFilter === 'new' && isAdded) return false;
+      if (pickerFilter === 'added' && !isAdded) return false;
+      if (q && !m.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [fetchedModels, addedModelSet, pickerSearch, pickerFilter]);
 
   if (!selected) return null;
 
@@ -306,9 +359,17 @@ function ProvidersTab() {
       if (models.length === 0) {
         setStatusMsg({ type: 'err', text: '接口返回成功，但模型列表为空。' });
       } else {
-        const merged = Array.from(new Set([...selected.models, ...models]));
-        updateProvider(selected.id, { models: merged });
-        setStatusMsg({ type: 'ok', text: `已获取 ${models.length} 个模型（可用下方搜索快速筛选）` });
+        const unique = Array.from(new Set(models.map((m) => m.trim()).filter(Boolean))).sort(
+          (a, b) => a.localeCompare(b),
+        );
+        setFetchedModels(unique);
+        setPickerSelected(new Set());
+        setPickerSearch('');
+        setPickerFilter('all');
+        setStatusMsg({
+          type: 'ok',
+          text: `已获取 ${unique.length} 个模型，请在弹窗中勾选需要添加的模型。`,
+        });
       }
     } catch (err) {
       setStatusMsg({
@@ -318,6 +379,53 @@ function ProvidersTab() {
     } finally {
       setFetching(false);
     }
+  };
+
+  const togglePickerModel = (modelId: string) => {
+    if (addedModelSet.has(modelId)) return;
+    setPickerSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(modelId)) next.delete(modelId);
+      else next.add(modelId);
+      return next;
+    });
+  };
+
+  const addModelsToProvider = (modelsToAdd: string[]) => {
+    if (modelsToAdd.length === 0) return;
+    const merged = Array.from(new Set([...selected.models, ...modelsToAdd]));
+    updateProvider(selected.id, { models: merged });
+    setPickerSelected((prev) => {
+      const next = new Set(prev);
+      for (const m of modelsToAdd) next.delete(m);
+      return next;
+    });
+  };
+
+  const removeModelFromProvider = (modelId: string) => {
+    const nextAliases = { ...(selected.modelAliases ?? {}) };
+    delete nextAliases[modelId];
+    const nextCaps = { ...(selected.modelCapabilities ?? {}) };
+    delete nextCaps[modelId];
+    updateProvider(selected.id, {
+      models: selected.models.filter((item) => item !== modelId),
+      modelAliases: nextAliases,
+      modelCapabilities: nextCaps,
+    });
+  };
+
+  const confirmPickerAdd = (addAllNew = false) => {
+    if (!fetchedModels) return;
+    const list = addAllNew
+      ? fetchedModels.filter((m) => !addedModelSet.has(m))
+      : Array.from(pickerSelected).filter((m) => !addedModelSet.has(m));
+    if (list.length > 0) {
+      const merged = Array.from(new Set([...selected.models, ...list]));
+      updateProvider(selected.id, { models: merged });
+      setStatusMsg({ type: 'ok', text: `已成功添加 ${list.length} 个模型。` });
+    }
+    setFetchedModels(null);
+    setPickerSelected(new Set());
   };
 
   const handleTestConnection = async () => {
@@ -1002,17 +1110,7 @@ function ProvidersTab() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
-                          const nextAliases = { ...(selected.modelAliases ?? {}) };
-                          delete nextAliases[m];
-                          const nextCaps = { ...(selected.modelCapabilities ?? {}) };
-                          delete nextCaps[m];
-                          updateProvider(selected.id, {
-                            models: selected.models.filter((item) => item !== m),
-                            modelAliases: nextAliases,
-                            modelCapabilities: nextCaps,
-                          });
-                        }}
+                        onClick={() => removeModelFromProvider(m)}
                         className="cursor-pointer rounded-md p-1 opacity-65 transition hover:bg-red-500/10 hover:text-red-500 hover:opacity-100"
                         title="移除此模型"
                         aria-label={`移除 ${displayName}`}
@@ -1027,6 +1125,297 @@ function ProvidersTab() {
           </div>
         </div>
       </div>
+
+      {/* Cherry-style Selectable Model Picker Modal */}
+      {fetchedModels && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
+          onClick={() => setFetchedModels(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="选择要添加的模型"
+            className="animate-modal-in flex max-h-[82vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border shadow-2xl"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-strong)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div
+              className="flex shrink-0 items-center justify-between gap-3 border-b px-5 py-3.5"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                <ModelIcon name={selected.id} fallbackName={selected.name} size={22} />
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-semibold">
+                    选择要添加的模型 · {selected.name}
+                  </div>
+                  <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    共获取 {pickerStats.total} 个 · 已添加 {pickerStats.added} 个 · 本次已选{' '}
+                    {pickerSelected.size} 个
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFetchedModels(null)}
+                className="cursor-pointer rounded-lg p-1.5 transition hover:bg-[var(--bg-hover)]"
+                style={{ color: 'var(--text-secondary)' }}
+                aria-label="关闭"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Search + Filter Bar */}
+            <div
+              className="shrink-0 space-y-2.5 border-b px-5 py-3"
+              style={{
+                backgroundColor: 'var(--bg-app)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              <div
+                className="flex items-center gap-2 rounded-xl border px-3 py-2"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-strong)',
+                }}
+              >
+                <Search className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                <input
+                  type="text"
+                  value={pickerSearch}
+                  onChange={(e) => setPickerSearch(e.target.value)}
+                  placeholder="搜索模型名称或 ID（如 claude、gpt-4、deepseek）..."
+                  autoFocus
+                  className="w-full bg-transparent text-xs outline-none"
+                  style={{ color: 'var(--text-primary)' }}
+                />
+                {pickerSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setPickerSearch('')}
+                    className="cursor-pointer rounded p-0.5 transition hover:bg-[var(--bg-hover)]"
+                    style={{ color: 'var(--text-muted)' }}
+                    aria-label="清空搜索"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1">
+                  {(
+                    [
+                      { id: 'all', label: `全部 (${pickerStats.total})` },
+                      { id: 'new', label: `未添加 (${pickerStats.unadded})` },
+                      { id: 'added', label: `已添加 (${pickerStats.added})` },
+                    ] as const
+                  ).map((pill) => {
+                    const active = pickerFilter === pill.id;
+                    return (
+                      <button
+                        key={pill.id}
+                        type="button"
+                        onClick={() => setPickerFilter(pill.id)}
+                        className="cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-medium transition"
+                        style={{
+                          backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
+                          color: active ? 'var(--accent)' : 'var(--text-secondary)',
+                        }}
+                      >
+                        {pill.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center gap-1.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = new Set(pickerSelected);
+                      for (const m of visiblePickerModels) {
+                        if (!addedModelSet.has(m)) next.add(m);
+                      }
+                      setPickerSelected(next);
+                    }}
+                    className="cursor-pointer rounded-md px-2 py-1 transition hover:bg-[var(--bg-hover)]"
+                    style={{ color: 'var(--accent)' }}
+                  >
+                    全选当前
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPickerSelected(new Set())}
+                    className="cursor-pointer rounded-md px-2 py-1 transition hover:bg-[var(--bg-hover)]"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    清空选择
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Model list */}
+            <div className="min-h-0 flex-1 space-y-1 overflow-y-auto px-4 py-3">
+              {visiblePickerModels.length === 0 ? (
+                <div
+                  className="py-10 text-center text-xs"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  {pickerSearch ? '没有匹配的模型' : '当前筛选下没有模型'}
+                </div>
+              ) : (
+                visiblePickerModels.map((m) => {
+                  const isAdded = addedModelSet.has(m);
+                  const isChecked = pickerSelected.has(m);
+                  return (
+                    <div
+                      key={m}
+                      onClick={() => togglePickerModel(m)}
+                      className={`flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-xs transition ${
+                        isAdded ? 'cursor-default' : 'cursor-pointer hover:bg-[var(--bg-hover)]'
+                      }`}
+                      style={{
+                        backgroundColor: isChecked
+                          ? 'var(--accent-soft)'
+                          : isAdded
+                            ? 'var(--bg-elevated)'
+                            : 'transparent',
+                        borderColor: isChecked
+                          ? 'var(--accent)'
+                          : 'var(--border-subtle)',
+                      }}
+                    >
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                        {isAdded ? (
+                          <span
+                            className="flex h-4 w-4 shrink-0 items-center justify-center rounded-md bg-emerald-500/15 text-emerald-500"
+                            title="已添加"
+                          >
+                            <Check className="h-3 w-3" />
+                          </span>
+                        ) : (
+                          <span
+                            className="flex h-4 w-4 shrink-0 items-center justify-center rounded-md border transition"
+                            style={{
+                              backgroundColor: isChecked ? 'var(--accent)' : 'transparent',
+                              borderColor: isChecked ? 'var(--accent)' : 'var(--border-strong)',
+                              color: '#fff',
+                            }}
+                          >
+                            {isChecked && <Check className="h-3 w-3" />}
+                          </span>
+                        )}
+                        <ModelIcon name={m} fallbackName={selected.name} size={18} />
+                        <span
+                          className="truncate font-mono text-[11.5px]"
+                          style={{
+                            color: isAdded ? 'var(--text-secondary)' : 'var(--text-primary)',
+                          }}
+                        >
+                          {m}
+                        </span>
+                      </div>
+
+                      {isAdded ? (
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <span className="rounded-md bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-300">
+                            已添加
+                          </span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              removeModelFromProvider(m);
+                            }}
+                            className="cursor-pointer rounded-md p-1 opacity-65 transition hover:bg-red-500/10 hover:text-red-500 hover:opacity-100"
+                            title="移除此模型"
+                            aria-label={`移除 ${m}`}
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            addModelsToProvider([m]);
+                          }}
+                          className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-lg border transition hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)]"
+                          style={{
+                            borderColor: 'var(--border-subtle)',
+                            color: 'var(--text-secondary)',
+                          }}
+                          title="立即添加此模型"
+                          aria-label={`添加 ${m}`}
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Footer */}
+            <div
+              className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t px-5 py-3"
+              style={{
+                backgroundColor: 'var(--bg-app)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                {pickerSelected.size > 0
+                  ? `已选择 ${pickerSelected.size} 个新模型`
+                  : '勾选模型，或点击右侧 + 单独添加'}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setFetchedModels(null)}
+                  className="cursor-pointer rounded-xl px-3 py-1.5 text-xs transition hover:bg-[var(--bg-hover)]"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  取消
+                </button>
+                {pickerStats.unadded > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => confirmPickerAdd(true)}
+                    className="cursor-pointer rounded-xl border px-3 py-1.5 text-xs font-medium transition hover:bg-[var(--bg-hover)]"
+                    style={{
+                      borderColor: 'var(--border-strong)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    全部添加 ({pickerStats.unadded})
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={pickerSelected.size === 0}
+                  onClick={() => confirmPickerAdd(false)}
+                  className="cursor-pointer rounded-xl px-3.5 py-1.5 text-xs font-medium text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
+                  style={{ backgroundColor: 'var(--accent)' }}
+                >
+                  添加所选 ({pickerSelected.size})
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
