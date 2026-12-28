@@ -312,13 +312,64 @@ html.tray-menu-root #root {
 
 .streaming-cursor {
   display: inline-block;
-  width: 6px;
-  height: 15px;
+  width: 5px;
+  height: 14px;
   margin-left: 3px;
   vertical-align: -2px;
-  border-radius: 2px;
+  border-radius: 9999px;
   background: var(--accent);
+  opacity: 0.7;
   animation: pulse-dot 0.9s ease-in-out infinite;
+}
+
+@keyframes noriless-shimmer {
+  0% {
+    background-position: 120% 0;
+  }
+  100% {
+    background-position: -120% 0;
+  }
+}
+
+.shimmer-text {
+  background-image: linear-gradient(
+    90deg,
+    rgba(24, 24, 27, 0.42) 0%,
+    rgba(24, 24, 27, 0.42) 34%,
+    rgba(24, 24, 27, 0.94) 50%,
+    rgba(24, 24, 27, 0.42) 66%,
+    rgba(24, 24, 27, 0.42) 100%
+  );
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: noriless-shimmer 2.1s linear infinite;
+}
+
+.dark .shimmer-text {
+  background-image: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.36) 0%,
+    rgba(255, 255, 255, 0.36) 34%,
+    rgba(255, 255, 255, 0.95) 50%,
+    rgba(255, 255, 255, 0.36) 66%,
+    rgba(255, 255, 255, 0.36) 100%
+  );
+}
+
+@keyframes mascot-bob {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(-2deg);
+  }
+  50% {
+    transform: translateY(-2.5px) rotate(2deg);
+  }
+}
+
+.animate-mascot-bob {
+  animation: mascot-bob 1.8s ease-in-out infinite;
 }
 
 @keyframes modal-in {

@@ -12,6 +12,7 @@ import {
   FileText,
   GitBranch,
   Globe,
+  Languages,
   Pencil,
   RotateCcw,
   ShieldCheck,
@@ -29,6 +30,8 @@ import { Tooltip } from './Tooltip';
 import { isImeComposing } from '../lib/ime';
 import { safeFilename } from '../lib/export';
 import { formatExactTokens } from '../lib/contextWindow';
+import { getTranslateLangLabel, translateMessageText } from '../lib/translate';
+import { useChatStore } from '../store/useChatStore';
 
 interface MessageItemProps {
   conversationId: string;
@@ -78,6 +81,151 @@ export const MessageItem = memo(function MessageItem({
   const [reasoningCopied, setReasoningCopied] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [previewImg, setPreviewImg] = useState<string | null>(null);
+  const [translationOpen, setTranslationOpen] = useState(false);
+  const [translating, setTranslating] = useState(false);
+  const [translatedText, setTranslatedText] = useState('');
+  const [translationErr, setTranslationErr] = useState<string | null>(null);
+  const [translationCopied, setTranslationCopied] = useState(false);
+  const [translationPairLabel, setTranslationPairLabel] = useState('');
+  const translateAbortRef = useRef<AbortController | null>(null);
+
+  const translateFrom = useChatStore((s) => s.settings.translateFrom ?? 'en');
+  const translateTo = useChatStore((s) => s.settings.translateTo ?? 'zh-CN');
+
+  useEffect(() => {
+    return () => {
+      translateAbortRef.current?.abort();
+    };
+  }, []);
+
+  const runTranslate = async (force = false) => {
+    if (!force && translationOpen) {
+      setTranslationOpen(false);
+      return;
+    }
+    if (!force && translatedText && translationPairLabel === `${getTranslateLangLabel(translateFrom)} → ${getTranslateLangLabel(translateTo)}`) {
+      setTranslationOpen(true);
+      return;
+    }
+    const cleanText = message.content?.trim() || '';
+    if (!cleanText || cleanText.startsWith('__NORILESS_MEDIA_STATUS__:')) return;
+
+    translateAbortRef.current?.abort();
+    const controller = new AbortController();
+    translateAbortRef.current = controller;
+
+    setTranslationOpen(true);
+    setTranslating(true);
+    setTranslationErr(null);
+    setTranslatedText('');
+    setTranslationPairLabel(
+      `${getTranslateLangLabel(translateFrom)} → ${getTranslateLangLabel(translateTo)}`,
+    );
+
+    try {
+      const out = await translateMessageText(
+        cleanText,
+        translateFrom,
+        translateTo,
+        controller.signal,
+        (partial) => setTranslatedText(partial),
+      );
+      setTranslatedText(out);
+    } catch (err) {
+      if ((err as { name?: string })?.name !== 'AbortError') {
+        setTranslationErr(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      setTranslating(false);
+    }
+  };
+
+  const renderTranslationCard = (alignRight = false) => {
+    if (!translationOpen) return null;
+    return (
+      <div
+        className={`mt-1.5 w-full max-w-[85%] overflow-hidden rounded-xl border text-xs ${
+          alignRight ? 'self-end' : ''
+        }`}
+        style={{
+          backgroundColor: 'var(--bg-elevated)',
+          borderColor: 'var(--border-subtle)',
+          color: 'var(--text-primary)',
+        }}
+      >
+        <div
+          className="flex items-center justify-between gap-2 border-b px-3 py-1.5 text-[11px]"
+          style={{
+            borderColor: 'var(--border-subtle)',
+            color: 'var(--text-muted)',
+          }}
+        >
+          <span className="inline-flex items-center gap-1.5 font-medium">
+            <Languages className="h-3 w-3" style={{ color: 'var(--accent)' }} />
+            <span>译文 · {translationPairLabel}</span>
+          </span>
+          <div className="flex items-center gap-1">
+            {translatedText && !translating && (
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard.writeText(translatedText);
+                  setTranslationCopied(true);
+                  window.setTimeout(() => setTranslationCopied(false), 1400);
+                }}
+                className="cursor-pointer rounded p-1 transition hover:bg-[var(--bg-hover)]"
+                title="复制译文"
+              >
+                {translationCopied ? (
+                  <Check className="h-3 w-3 text-emerald-500" />
+                ) : (
+                  <Copy className="h-3 w-3" />
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void runTranslate(true)}
+              disabled={translating}
+              className="cursor-pointer rounded p-1 transition hover:bg-[var(--bg-hover)] disabled:opacity-40"
+              title="重新翻译"
+            >
+              <RotateCcw className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                translateAbortRef.current?.abort();
+                setTranslationOpen(false);
+              }}
+              className="cursor-pointer rounded p-1 transition hover:bg-[var(--bg-hover)]"
+              title="收起译文"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        </div>
+        <div className="px-3 py-2 text-xs leading-relaxed">
+          {translationErr ? (
+            <div className="text-red-500">{translationErr}</div>
+          ) : translatedText ? (
+            <div className="whitespace-pre-wrap break-words">{translatedText}</div>
+          ) : translating ? (
+            <div className="flex items-center gap-2 py-0.5">
+              <img
+                src="/noriless-mascot.png"
+                alt=""
+                aria-hidden="true"
+                className="animate-mascot-bob h-5 w-5 shrink-0 object-contain"
+                draggable={false}
+              />
+              <span className="shimmer-text font-medium">正在翻译...</span>
+            </div>
+          ) : null}
+        </div>
+      </div>
+    );
+  };
   const { t, lang } = useI18n();
   const isEn = lang === 'en';
   const userToggledReasoningRef = useRef(false);
@@ -341,6 +489,21 @@ export const MessageItem = memo(function MessageItem({
                   )}
                 </button>
               </Tooltip>
+              {message.content && (
+                <Tooltip label={translationOpen ? '收起译文' : '翻译'} position="bottom">
+                  <button
+                    type="button"
+                    onClick={() => void runTranslate()}
+                    className="cursor-pointer rounded-md p-1.5 transition hover:bg-[var(--bg-hover)]"
+                    style={{
+                      color: translationOpen ? 'var(--accent)' : 'var(--text-muted)',
+                    }}
+                    aria-label="翻译"
+                  >
+                    <Languages className="h-3.5 w-3.5" />
+                  </button>
+                </Tooltip>
+              )}
               <Tooltip label={t.editAndResend} position="bottom">
                 <button
                   type="button"
@@ -367,6 +530,7 @@ export const MessageItem = memo(function MessageItem({
                 </button>
               </Tooltip>
             </div>
+            {renderTranslationCard(true)}
           </div>
         )}
 
@@ -425,7 +589,9 @@ export const MessageItem = memo(function MessageItem({
           {showMessageMeta && totalSeconds && !isStreaming && (
             <span className="opacity-65">
               {totalSeconds}s
-              {message.content ? ` · ${message.content.length} ${t.chars}` : ''}
+              {message.content && !message.content.startsWith('__NORILESS_MEDIA_STATUS__:')
+                ? ` · ${message.content.length} ${t.chars}`
+                : ''}
             </span>
           )}
           {Boolean(message.redactedCount && message.redactedCount > 0) && !isStreaming && (
@@ -473,7 +639,7 @@ export const MessageItem = memo(function MessageItem({
                 className={`h-3.5 w-3.5 shrink-0 ${isThinking ? 'animate-pulse' : ''}`}
                 style={{ color: 'var(--accent)' }}
               />
-              <span className="truncate">
+              <span className={`truncate ${isThinking ? 'shimmer-text font-medium' : ''}`}>
                 {isThinking
                   ? `${t.thinking} ${liveThinkingSec}s`
                   : thinkingSeconds
@@ -549,6 +715,8 @@ export const MessageItem = memo(function MessageItem({
             )}
           </div>
         )}
+
+        {/* Reply body */}
 
         {/* Collapsible Web Search results card */}
         {message.webSearch && (
@@ -648,7 +816,24 @@ export const MessageItem = memo(function MessageItem({
         )}
 
         {/* Reply body */}
-        {message.content ? (
+
+        {/* Reply body */}
+        {message.content?.startsWith('__NORILESS_MEDIA_STATUS__:') ? (
+          isStreaming ? (
+            <div className="flex items-center gap-2 py-1 text-xs">
+              <img
+                src="/noriless-mascot.png"
+                alt=""
+                aria-hidden="true"
+                className="animate-mascot-bob h-6 w-6 shrink-0 select-none object-contain"
+                draggable={false}
+              />
+              <span className="shimmer-text font-medium">
+                {message.content.slice('__NORILESS_MEDIA_STATUS__:'.length)}
+              </span>
+            </div>
+          ) : null
+        ) : message.content ? (
           <div className="min-w-0">
             <MarkdownRenderer
               content={message.content}
@@ -659,9 +844,15 @@ export const MessageItem = memo(function MessageItem({
             {isStreaming && !isThinking && <span className="streaming-cursor" />}
           </div>
         ) : isStreaming && !message.reasoning ? (
-          <div className="flex items-center gap-2 py-1 text-xs" style={{ color: 'var(--text-muted)' }}>
-            <span className="streaming-cursor" />
-            <span>{t.generating}</span>
+          <div className="flex items-center gap-2 py-1 text-xs">
+            <img
+              src="/noriless-mascot.png"
+              alt=""
+              aria-hidden="true"
+              className="animate-mascot-bob h-6 w-6 shrink-0 select-none object-contain"
+              draggable={false}
+            />
+            <span className="shimmer-text font-medium">{t.generating}</span>
           </div>
         ) : null}
 
@@ -699,30 +890,35 @@ export const MessageItem = memo(function MessageItem({
         )}
 
         {/* Subtle token usage & speed metrics bar (RikkaHub-style) */}
-        {!isStreaming && showMessageMeta && (message.usage || (message.durationMs && message.durationMs >= 200)) && (
+        {!isStreaming &&
+          showMessageMeta &&
+          ((message.usage &&
+            ((message.usage.promptTokens ?? 0) > 0 ||
+              (message.usage.completionTokens ?? 0) > 0)) ||
+            (message.durationMs && message.durationMs >= 200)) && (
           <div
             className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 font-mono text-[11px]"
             style={{ color: 'var(--text-muted)' }}
           >
-            {message.usage?.promptTokens !== undefined && (
+            {(message.usage?.promptTokens ?? 0) > 0 && (
               <span title="输入 Tokens">
-                ↑ {formatExactTokens(message.usage.promptTokens)} tokens
-                {message.usage.cachedTokens && message.usage.cachedTokens > 0
-                  ? ` (${formatExactTokens(message.usage.cachedTokens)} cached)`
+                ↑ {formatExactTokens(message.usage!.promptTokens!)} tokens
+                {message.usage!.cachedTokens && message.usage!.cachedTokens > 0
+                  ? ` (${formatExactTokens(message.usage!.cachedTokens)} cached)`
                   : ''}
               </span>
             )}
-            {message.usage?.completionTokens !== undefined && (
+            {(message.usage?.completionTokens ?? 0) > 0 && (
               <span title="输出 Tokens">
-                ↓ {formatExactTokens(message.usage.completionTokens)} tokens
+                ↓ {formatExactTokens(message.usage!.completionTokens!)} tokens
               </span>
             )}
-            {message.usage?.completionTokens !== undefined &&
+            {(message.usage?.completionTokens ?? 0) > 0 &&
               message.durationMs !== undefined &&
               message.durationMs >= 250 && (
                 <span className="inline-flex items-center gap-1" title="平均输出速度">
                   <Zap className="h-3 w-3 opacity-75" />
-                  {(message.usage.completionTokens / (message.durationMs / 1000)).toFixed(1)} tok/s
+                  {(message.usage!.completionTokens! / (message.durationMs / 1000)).toFixed(1)} tok/s
                 </span>
               )}
             {message.durationMs !== undefined && message.durationMs >= 200 && (
@@ -751,6 +947,21 @@ export const MessageItem = memo(function MessageItem({
                   ) : (
                     <Copy className="h-3.5 w-3.5" />
                   )}
+                </button>
+              </Tooltip>
+            )}
+            {message.content && !message.content.startsWith('__NORILESS_MEDIA_STATUS__:') && (
+              <Tooltip label={translationOpen ? '收起译文' : '翻译'} position="bottom">
+                <button
+                  type="button"
+                  onClick={() => void runTranslate()}
+                  className="inline-flex cursor-pointer items-center justify-center rounded-lg p-1.5 transition hover:bg-[var(--bg-hover)]"
+                  style={{
+                    color: translationOpen ? 'var(--accent)' : 'var(--text-muted)',
+                  }}
+                  aria-label="翻译"
+                >
+                  <Languages className="h-3.5 w-3.5" />
                 </button>
               </Tooltip>
             )}
@@ -850,6 +1061,7 @@ export const MessageItem = memo(function MessageItem({
             </Tooltip>
           </div>
         )}
+        {renderTranslationCard(false)}
       </div>
     </div>
   );

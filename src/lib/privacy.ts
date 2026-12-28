@@ -344,6 +344,13 @@ export function redactText(
     }
   }
 
+  // Shield inline raster image data URIs (e.g. AI image-gen outputs) so base64 bytes
+  // are never shredded into [NUMBER_1] / [SECRET_1] placeholders.
+  text = text.replace(
+    /data:image\/(?:png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=]+/gi,
+    (m) => shieldValue(m),
+  );
+
   const assignToken = (
     category: string,
     original: string,

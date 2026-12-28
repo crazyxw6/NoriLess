@@ -1,5 +1,5 @@
-import { memo, useState, type ReactNode } from 'react';
-import ReactMarkdown from 'react-markdown';
+import { memo, useEffect, useState, type ReactNode } from 'react';
+import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkBreaks from 'remark-breaks';
 import remarkMath from 'remark-math';
@@ -10,6 +10,7 @@ import {
   Code2,
   Copy,
   Download,
+  ExternalLink,
   Globe,
   Maximize2,
   Play,
@@ -406,6 +407,150 @@ function CodeBlock({
   );
 }
 
+function safeUrlTransform(url: string, key: string): string {
+  const trimmed = (url || '').trim();
+  // Allow inline raster images ONLY on <img src="..."> (never SVG/HTML/href)
+  if (key === 'src' && /^data:image\/(png|jpe?g|gif|webp);base64,/i.test(trimmed)) {
+    return trimmed;
+  }
+  return defaultUrlTransform(url);
+}
+
+function ChatImage({ src, alt }: { src: string; alt: string }) {
+  const [failed, setFailed] = useState(false);
+  const [zoomed, setZoomed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
+  useEffect(() => {
+    if (!zoomed) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setZoomed(false);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [zoomed]);
+
+  const isHttp = /^https?:\/\//i.test(src);
+
+  const handleDownload = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const a = document.createElement('a');
+    a.href = src;
+    const ext = src.match(/^data:image\/(png|jpe?g|gif|webp)/i)?.[1]?.replace('jpeg', 'jpg') || 'png';
+    a.download = `${safeFilename(alt || 'noriless-image')}.${ext}`;
+    if (isHttp) a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  };
+
+  if (failed) {
+    return (
+      <div
+        className="my-2 inline-flex max-w-full flex-wrap items-center gap-2 rounded-xl border px-3 py-2 text-xs"
+        style={{
+          backgroundColor: 'var(--bg-elevated)',
+          borderColor: 'var(--border-subtle)',
+          color: 'var(--text-secondary)',
+        }}
+      >
+        <span>图片加载失败{alt ? `（${alt}）` : ''}</span>
+        {isHttp && (
+          <a
+            href={src}
+            target="_blank"
+            rel="noopener noreferrer nofollow"
+            className="inline-flex items-center gap-1 underline"
+            style={{ color: 'var(--accent)' }}
+          >
+            <span>打开原图</span>
+            <ExternalLink className="h-3 w-3" />
+          </a>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <span className="group/img relative my-2 inline-block max-w-full overflow-hidden rounded-xl border align-top" style={{ borderColor: 'var(--border-subtle)' }}>
+        <img
+          src={src}
+          alt={alt}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+          onClick={() => setZoomed(true)}
+          className="block max-h-[520px] max-w-full cursor-zoom-in object-contain"
+        />
+        <span className="pointer-events-none absolute top-2 right-2 flex items-center gap-1 opacity-0 transition-opacity group-hover/img:pointer-events-auto group-hover/img:opacity-100">
+          {isHttp && (
+            <a
+              href={src}
+              target="_blank"
+              rel="noopener noreferrer nofollow"
+              onClick={(e) => e.stopPropagation()}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-black/60 text-white backdrop-blur-sm transition hover:bg-black/80"
+              title="在新窗口打开原图"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+          )}
+          <button
+            type="button"
+            onClick={handleDownload}
+            className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-black/60 text-white backdrop-blur-sm transition hover:bg-black/80"
+            title="保存图片"
+          >
+            <Download className="h-3.5 w-3.5" />
+          </button>
+        </span>
+      </span>
+
+      {zoomed && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          onClick={() => setZoomed(false)}
+        >
+          <img
+            src={src}
+            alt={alt}
+            referrerPolicy="no-referrer"
+            className="max-h-[90vh] max-w-[92vw] rounded-xl object-contain shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          />
+          <div className="fixed top-4 right-4 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleDownload}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-white/15 px-3 py-1.5 text-xs text-white backdrop-blur transition hover:bg-white/25"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>保存图片</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setZoomed(false)}
+              className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-white/15 text-white backdrop-blur transition hover:bg-white/25"
+              aria-label="关闭预览"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
 export const MarkdownRenderer = memo(function MarkdownRenderer({
   content,
   codeWrap = false,
@@ -415,6 +560,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
   return (
     <div className="markdown-body">
       <ReactMarkdown
+        urlTransform={safeUrlTransform}
         remarkPlugins={
           preserveLineBreaks ? [remarkGfm, remarkBreaks, remarkMath] : [remarkGfm, remarkMath]
         }
@@ -455,6 +601,32 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
                 </span>
               );
             }
+            // Auto-render inline playable video card for direct HTTPS/HTTP video links
+            if (/^https?:\/\/.+\.(mp4|webm|mov)(\?.*)?$/i.test(rawHref)) {
+              return (
+                <span className="my-2 block max-w-full overflow-hidden rounded-xl border" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)' }}>
+                  <video
+                    src={rawHref}
+                    controls
+                    preload="metadata"
+                    className="block max-h-[420px] w-full bg-black"
+                  />
+                  <span className="flex items-center justify-between gap-2 px-3 py-1.5 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                    <span className="truncate">{children}</span>
+                    <a
+                      href={rawHref}
+                      target="_blank"
+                      rel="noopener noreferrer nofollow"
+                      className="inline-flex shrink-0 items-center gap-1 underline"
+                      style={{ color: 'var(--accent)' }}
+                    >
+                      <span>打开 / 下载视频</span>
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  </span>
+                </span>
+              );
+            }
             return (
               <a
                 href={rawHref}
@@ -471,17 +643,13 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
               /^https?:\/\//i.test(rawSrc) ||
               /^data:image\/(png|jpe?g|gif|webp);base64,/i.test(rawSrc);
             if (!isSafeImg) {
-              return <span className="text-xs opacity-60">[已拦截不安全图片: {alt || 'image'}]</span>;
+              return (
+                <span className="text-xs opacity-60">
+                  [已拦截不安全图片: {alt || 'image'}]
+                </span>
+              );
             }
-            return (
-              <img
-                src={rawSrc}
-                alt={alt || ''}
-                loading="lazy"
-                referrerPolicy="no-referrer"
-                className="my-2 max-w-full rounded-xl"
-              />
-            );
+            return <ChatImage src={rawSrc} alt={alt || ''} />;
           },
         }}
       >

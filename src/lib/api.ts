@@ -12,6 +12,11 @@ import type {
 } from '../types';
 import { splitThinkTags } from './thinkParser';
 import {
+  detectMediaModelKind,
+  generateImageViaOpenAI,
+  generateVideoViaOpenAI,
+} from './mediaGen';
+import {
   buildMaskedBeforeText,
   createRedactionContext,
   redactText,
@@ -340,7 +345,7 @@ function normalizeBaseUrl(url: string): string {
   return `${isLocal ? 'http' : 'https'}://${trimmed}`;
 }
 
-function getOpenAIEndpoint(baseUrl: string, path: string): string {
+export function getOpenAIEndpoint(baseUrl: string, path: string): string {
   const base = normalizeBaseUrl(baseUrl);
   if (base.toLowerCase().endsWith(path.toLowerCase())) return base;
   return `${base}${path}`;
@@ -777,7 +782,24 @@ export async function streamChatCompletion(
   const maxTokens = assistant?.maxTokens;
 
   let result: { content: string; reasoning: string; usage?: TokenUsage };
-  if (provider.protocol === 'anthropic') {
+  const mediaKind = provider.protocol === 'openai' ? detectMediaModelKind(model) : null;
+  const lastUserPrompt = [...messages].reverse().find((m) => m.role === 'user')?.content?.trim() || '';
+
+  if (mediaKind && lastUserPrompt) {
+    const onStatus = (statusText: string) => {
+      wrappedCallbacks.onDelta({
+        content: `__NORILESS_MEDIA_STATUS__:${statusText}`,
+        reasoning: '',
+        isThinking: false,
+      });
+    };
+    const mediaMd =
+      mediaKind === 'video'
+        ? await generateVideoViaOpenAI(provider, model, lastUserPrompt, options, callbacks.signal, onStatus)
+        : await generateImageViaOpenAI(provider, model, lastUserPrompt, options, callbacks.signal, onStatus);
+    wrappedCallbacks.onDelta({ content: mediaMd, reasoning: '', isThinking: false });
+    result = { content: mediaMd, reasoning: '' };
+  } else if (provider.protocol === 'anthropic') {
     result = await streamAnthropic(provider, model, systemPrompt, temperature, topP, maxTokens, messages, options, wrappedCallbacks);
   } else if (provider.protocol === 'gemini') {
     result = await streamGemini(provider, model, systemPrompt, temperature, topP, maxTokens, messages, options, wrappedCallbacks);
@@ -953,9 +975,17 @@ async function streamOpenAI(
     let parsed: {
       choices?: Array<{
         delta?: {
-          content?: string | Array<{ text?: string }>;
+          content?: string | Array<{ text?: string; type?: string; image_url?: { url?: string }; video_url?: { url?: string } }>;
           reasoning_content?: string;
           reasoning?: string;
+          images?: Array<{ image_url?: { url?: string }; url?: string }>;
+          video_url?: string | { url?: string };
+          videos?: Array<{ url?: string; video_url?: { url?: string } }>;
+        };
+        message?: {
+          content?: string;
+          images?: Array<{ image_url?: { url?: string }; url?: string }>;
+          video_url?: string | { url?: string };
         };
       }>;
       usage?: {
@@ -990,20 +1020,72 @@ async function streamOpenAI(
     }
 
     const delta = parsed.choices?.[0]?.delta;
-    if (!delta) continue;
+    const msgFallback = parsed.choices?.[0]?.message;
+    const seenUrls = new Set<string>();
+    const appendSafeMedia = (url: string | undefined, kind: 'image' | 'video') => {
+      if (!url) return;
+      const trimmed = url.trim();
+      const ok =
+        kind === 'image'
+          ? /^https?:\/\//i.test(trimmed) ||
+            /^data:image\/(?:png|jpe?g|gif|webp);base64,/i.test(trimmed)
+          : /^https?:\/\//i.test(trimmed);
+      if (!ok || seenUrls.has(trimmed) || rawContent.includes(trimmed)) return;
+      seenUrls.add(trimmed);
+      rawContent +=
+        kind === 'image'
+          ? `\n\n![image](${trimmed})\n\n`
+          : `\n\n[生成的视频](${trimmed})\n\n`;
+    };
 
-    if (typeof delta.reasoning_content === 'string') {
-      explicitReasoning += delta.reasoning_content;
-    } else if (typeof delta.reasoning === 'string') {
-      explicitReasoning += delta.reasoning;
-    }
-
-    if (typeof delta.content === 'string') {
-      rawContent += delta.content;
-    } else if (Array.isArray(delta.content)) {
-      for (const item of delta.content) {
-        if (typeof item.text === 'string') rawContent += item.text;
+    if (delta) {
+      if (typeof delta.reasoning_content === 'string') {
+        explicitReasoning += delta.reasoning_content;
+      } else if (typeof delta.reasoning === 'string') {
+        explicitReasoning += delta.reasoning;
       }
+
+      if (typeof delta.content === 'string') {
+        rawContent += delta.content;
+      } else if (Array.isArray(delta.content)) {
+        for (const item of delta.content) {
+          if (typeof item.text === 'string') rawContent += item.text;
+          if (item.image_url?.url) appendSafeMedia(item.image_url.url, 'image');
+          if (item.video_url?.url) appendSafeMedia(item.video_url.url, 'video');
+        }
+      }
+
+      if (Array.isArray(delta.images)) {
+        for (const img of delta.images) {
+          appendSafeMedia(img.image_url?.url || img.url, 'image');
+        }
+      }
+      if (typeof delta.video_url === 'string') {
+        appendSafeMedia(delta.video_url, 'video');
+      } else if (delta.video_url?.url) {
+        appendSafeMedia(delta.video_url.url, 'video');
+      }
+      if (Array.isArray(delta.videos)) {
+        for (const v of delta.videos) {
+          appendSafeMedia(v.video_url?.url || v.url, 'video');
+        }
+      }
+    } else if (msgFallback) {
+      if (typeof msgFallback.content === 'string' && !rawContent) {
+        rawContent += msgFallback.content;
+      }
+      if (Array.isArray(msgFallback.images)) {
+        for (const img of msgFallback.images) {
+          appendSafeMedia(img.image_url?.url || img.url, 'image');
+        }
+      }
+      if (typeof msgFallback.video_url === 'string') {
+        appendSafeMedia(msgFallback.video_url, 'video');
+      } else if (msgFallback.video_url?.url) {
+        appendSafeMedia(msgFallback.video_url.url, 'video');
+      }
+    } else {
+      continue;
     }
 
     const split = splitThinkTags(rawContent);
@@ -1626,7 +1708,7 @@ export async function testProviderConnection(
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 15000);
   try {
-    const result = await streamChatCompletion(
+    await streamChatCompletion(
       provider,
       model,
       {
@@ -1653,11 +1735,10 @@ export async function testProviderConnection(
       },
     );
     const latencyMs = Date.now() - start;
-    const reply = (result.content || result.reasoning || 'OK').trim().slice(0, 40);
     return {
       ok: true,
       latencyMs,
-      message: `连接正常（${latencyMs}ms，回复：${reply}）`,
+      message: `连接正常（${latencyMs}ms）`,
     };
   } catch (err) {
     const latencyMs = Date.now() - start;

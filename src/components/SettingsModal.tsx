@@ -10,6 +10,7 @@ import {
   Eye,
   EyeOff,
   Globe,
+  GripVertical,
   Info,
   Loader2,
   Palette,
@@ -52,6 +53,11 @@ import { confirmDialog } from './ConfirmDialog';
 import { LANGUAGE_OPTIONS, useI18n } from '../lib/i18n';
 import { isImeComposing } from '../lib/ime';
 import { performWebSearch, WEB_SEARCH_ENGINES } from '../lib/webSearch';
+import {
+  TRANSLATE_SOURCE_OPTIONS,
+  TRANSLATE_TARGET_OPTIONS,
+} from '../lib/translate';
+import { reorderArray, useSmoothReorder } from '../lib/useSmoothReorder';
 import type { WebSearchEngine } from '../types';
 import {
   checkGithubUpdate,
@@ -148,7 +154,7 @@ export function SettingsModal() {
         <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
           {/* Nav */}
           <nav
-            className="flex shrink-0 gap-1 overflow-x-auto border-b p-2 sm:w-48 sm:flex-col sm:border-r sm:border-b-0 sm:p-3"
+            className="flex shrink-0 gap-1 overflow-x-auto border-b p-2 sm:w-40 sm:flex-col sm:border-r sm:border-b-0 sm:p-2.5 md:w-44"
             style={{
               backgroundColor: 'var(--bg-sidebar)',
               borderColor: 'var(--border-subtle)',
@@ -176,7 +182,7 @@ export function SettingsModal() {
           </nav>
 
           {/* Content */}
-          <div ref={contentRef} className="min-h-0 flex-1 overflow-y-auto p-5">
+          <div ref={contentRef} className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
             {settingsTab === 'providers' && <ProvidersTab />}
             {settingsTab === 'assistants' && <AssistantsTab />}
             {settingsTab === 'appearance' && <AppearanceTab />}
@@ -198,6 +204,7 @@ function ProvidersTab() {
   const updateProvider = useChatStore((s) => s.updateProvider);
   const addCustomProvider = useChatStore((s) => s.addCustomProvider);
   const deleteProvider = useChatStore((s) => s.deleteProvider);
+  const reorderProviders = useChatStore((s) => s.reorderProviders);
 
   const [selectedId, setSelectedId] = useState<string>(providers[0]?.id ?? '');
   const [showKey, setShowKey] = useState(false);
@@ -302,6 +309,24 @@ function ProvidersTab() {
       return true;
     });
   }, [fetchedModels, addedModelSet, pickerSearch, pickerFilter]);
+
+  const providerReorder = useSmoothReorder(
+    providers.length,
+    (from, to) => reorderProviders(from, to),
+    4,
+  );
+
+  const canReorderModels = !modelSearch.trim() && editingModelId === null;
+  const modelReorder = useSmoothReorder(
+    selected?.models.length ?? 0,
+    (from, to) => {
+      if (!selected) return;
+      updateProvider(selected.id, {
+        models: reorderArray(selected.models, from, to),
+      });
+    },
+    6,
+  );
 
   if (!selected) return null;
 
@@ -467,37 +492,57 @@ function ProvidersTab() {
   };
 
   return (
-    <div className="flex flex-col gap-4 lg:flex-row">
-      {/* Provider list */}
-      <div className="shrink-0 space-y-1 lg:w-48">
-        {providers.map((p) => {
-          const active = p.id === selected.id;
-          return (
-            <button
-              key={p.id}
-              type="button"
-              onClick={() => setSelectedId(p.id)}
-              className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs transition"
-              style={{
-                backgroundColor: active ? 'var(--bg-elevated)' : 'transparent',
-                color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
-                fontWeight: active ? 600 : 400,
-              }}
-            >
-              <span className="flex min-w-0 items-center gap-2">
-                <ModelIcon name={p.id} fallbackName={p.name} size={18} />
-                <span className="truncate">{p.name}</span>
-              </span>
-              <span
-                className="h-2 w-2 shrink-0 rounded-full"
-                style={{
-                  backgroundColor: p.enabled ? '#22c55e' : 'var(--border-strong)',
-                }}
-                title={p.enabled ? '已启用' : '未启用'}
-              />
-            </button>
-          );
-        })}
+    <div className="flex flex-col gap-3 md:flex-row md:gap-4">
+      {/* Provider list column (scrollable list + always-visible Add button) */}
+      <div className="flex shrink-0 flex-col md:sticky md:top-0 md:max-h-[calc(86vh-110px)] md:w-48">
+        <div
+          ref={providerReorder.containerRef}
+          className="max-h-48 space-y-1 overflow-y-auto pr-1 md:max-h-none md:min-h-0 md:flex-1"
+        >
+          {providers.map((p, idx) => {
+            const active = p.id === selected.id;
+            return (
+              <div
+                key={p.id}
+                ref={providerReorder.setItemRef(idx)}
+                style={providerReorder.getItemStyle(idx, {
+                  backgroundColor: active ? 'var(--bg-elevated)' : 'transparent',
+                  color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+                  fontWeight: active ? 600 : 400,
+                })}
+                className="group/prov flex w-full items-center gap-1 rounded-xl border border-transparent px-1.5 py-1.5 text-left text-xs hover:bg-[var(--bg-hover)]"
+              >
+                <span
+                  onPointerDown={(e) => providerReorder.startDrag(idx, e)}
+                  className="flex shrink-0 cursor-grab touch-none items-center justify-center rounded p-0.5 opacity-25 transition hover:opacity-80 active:cursor-grabbing group-hover/prov:opacity-55"
+                  title="拖动排序"
+                  aria-label="拖动排序"
+                >
+                  <GripVertical className="h-3.5 w-3.5" />
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!providerReorder.isDragging) setSelectedId(p.id);
+                  }}
+                  className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 text-left"
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <ModelIcon name={p.id} fallbackName={p.name} size={18} />
+                    <span className="truncate">{p.name}</span>
+                  </span>
+                  <span
+                    className="mr-1 h-2 w-2 shrink-0 rounded-full"
+                    style={{
+                      backgroundColor: p.enabled ? '#22c55e' : 'var(--border-strong)',
+                    }}
+                    title={p.enabled ? '已启用' : '未启用'}
+                  />
+                </button>
+              </div>
+            );
+          })}
+        </div>
 
         <button
           type="button"
@@ -505,7 +550,7 @@ function ProvidersTab() {
             const id = addCustomProvider();
             setSelectedId(id);
           }}
-          className="mt-2 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed px-3 py-2 text-xs transition hover:bg-[var(--bg-hover)]"
+          className="mt-2 flex w-full shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed px-3 py-2 text-xs transition hover:bg-[var(--bg-hover)]"
           style={{
             borderColor: 'var(--border-strong)',
             color: 'var(--text-secondary)',
@@ -910,7 +955,10 @@ function ProvidersTab() {
             )}
           </div>
 
-          <div className="max-h-56 space-y-1.5 overflow-y-auto pt-1">
+          <div
+            ref={modelReorder.containerRef}
+            className="max-h-60 space-y-1.5 overflow-y-auto pt-1"
+          >
             {filteredModels.length === 0 ? (
               <div
                 className="py-5 text-center text-xs"
@@ -919,7 +967,7 @@ function ProvidersTab() {
                 {modelSearch ? t.noMatchingModels : t.noModels}
               </div>
             ) : (
-              filteredModels.map((m) => {
+              filteredModels.map((m, idx) => {
                 const displayName = getModelDisplayName(selected, m);
                 const hasAlias = displayName !== m;
                 const isEditing = editingModelId === m;
@@ -1060,14 +1108,33 @@ function ProvidersTab() {
                 return (
                   <div
                     key={m}
-                    className="flex items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-xs"
-                    style={{
-                      backgroundColor: 'var(--bg-elevated)',
-                      borderColor: 'var(--border-subtle)',
-                      color: 'var(--text-primary)',
-                    }}
+                    ref={canReorderModels ? modelReorder.setItemRef(idx) : undefined}
+                    className="group/model flex items-center justify-between gap-2 rounded-xl border px-2 py-1.5 text-xs"
+                    style={
+                      canReorderModels
+                        ? modelReorder.getItemStyle(idx, {
+                            backgroundColor: 'var(--bg-elevated)',
+                            borderColor: 'var(--border-subtle)',
+                            color: 'var(--text-primary)',
+                          })
+                        : {
+                            backgroundColor: 'var(--bg-elevated)',
+                            borderColor: 'var(--border-subtle)',
+                            color: 'var(--text-primary)',
+                          }
+                    }
                   >
-                    <div className="flex min-w-0 flex-1 items-center gap-2.5 truncate">
+                    <div className="flex min-w-0 flex-1 items-center gap-2 truncate">
+                      {canReorderModels && (
+                        <span
+                          onPointerDown={(e) => modelReorder.startDrag(idx, e)}
+                          className="flex shrink-0 cursor-grab touch-none items-center justify-center rounded p-0.5 opacity-25 transition hover:opacity-80 active:cursor-grabbing group-hover/model:opacity-60"
+                          title="拖动排序"
+                          aria-label={`拖动排序 ${displayName}`}
+                        >
+                          <GripVertical className="h-3.5 w-3.5" />
+                        </span>
+                      )}
                       <ModelIcon name={m} fallbackName={selected.name} size={20} />
                       <div className="min-w-0 flex-1 truncate">
                         <span className="font-medium">{displayName}</span>
@@ -1464,8 +1531,8 @@ function AssistantsTab() {
   };
 
   return (
-    <div className="flex flex-col gap-4 lg:flex-row">
-      <div className="shrink-0 space-y-1 lg:w-48">
+    <div className="flex flex-col gap-4 md:flex-row">
+      <div className="shrink-0 space-y-1 md:w-44">
         {assistants.map((a) => {
           const active = a.id === selected.id;
           return (
@@ -2697,6 +2764,68 @@ function GeneralTab() {
           checked={settings.autoTitle}
           onChange={(autoTitle) => updateSettings({ autoTitle })}
         />
+      </section>
+
+      {/* Message Translation */}
+      <section className="space-y-3 border-t pt-4" style={{ borderColor: 'var(--border-subtle)' }}>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
+            消息翻译
+          </h3>
+          {(settings.translateFrom ?? 'en') !== 'auto' && (
+            <button
+              type="button"
+              onClick={() =>
+                updateSettings({
+                  translateFrom: settings.translateTo ?? 'zh-CN',
+                  translateTo: settings.translateFrom ?? 'en',
+                })
+              }
+              className="cursor-pointer rounded-lg border px-2 py-0.5 text-[11px] transition hover:bg-[var(--bg-hover)]"
+              style={{
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-secondary)',
+              }}
+              title="互换源语言与目标语言"
+            >
+              ⇄ 互换方向
+            </button>
+          )}
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <label className="mb-1 block text-xs" style={{ color: 'var(--text-secondary)' }}>
+              源语言（默认英文）
+            </label>
+            <Select<string>
+              ariaLabel="翻译源语言"
+              value={settings.translateFrom ?? 'en'}
+              onChange={(translateFrom) => updateSettings({ translateFrom })}
+              options={TRANSLATE_SOURCE_OPTIONS.map((o) => ({
+                value: o.value,
+                label: o.label,
+              }))}
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs" style={{ color: 'var(--text-secondary)' }}>
+              目标语言（默认中文）
+            </label>
+            <Select<string>
+              ariaLabel="翻译目标语言"
+              value={settings.translateTo ?? 'zh-CN'}
+              onChange={(translateTo) => updateSettings({ translateTo })}
+              options={TRANSLATE_TARGET_OPTIONS.map((o) => ({
+                value: o.value,
+                label: o.label,
+              }))}
+            />
+          </div>
+        </div>
+        <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+          悬停在任意「你发送的」或「AI 回复的」消息下方点击翻译图标即可就地翻译，使用当前模型并自动经过本地隐私脱敏。
+        </div>
       </section>
 
       {/* Completion Sound */}

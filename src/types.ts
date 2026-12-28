@@ -222,7 +222,10 @@ export interface AppSettings {
   privacy: PrivacySettings;
   autoTitle: boolean;
   maxContextMessages: number; // 0 means unlimited
+  translateFrom?: string;
+  translateTo?: string;
   githubRepo: string; // e.g. "username/NoriLess"
+  providersSchemaVersion?: number;
   activeProviderId: string;
   activeModel: string;
   activeAssistantId: string;

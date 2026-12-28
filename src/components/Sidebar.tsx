@@ -125,12 +125,7 @@ export function Sidebar({
               alt="NoriLess"
               className="h-8 w-8 shrink-0 rounded-[9px] object-cover shadow-xs"
             />
-            <div className="leading-tight">
-              <div className="text-sm font-semibold tracking-tight">NoriLess</div>
-              <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                {t.appTaglineShort}
-              </div>
-            </div>
+            <span className="text-sm font-semibold tracking-tight">NoriLess</span>
           </div>
           <button
             type="button"

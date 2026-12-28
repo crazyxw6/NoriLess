@@ -19,6 +19,7 @@ import {
   getModelDisplayName,
 } from '../lib/defaults';
 import { streamChatCompletion } from '../lib/api';
+import { detectMediaModelKind } from '../lib/mediaGen';
 import { formatSearchContextForPrompt, performWebSearch } from '../lib/webSearch';
 import { playCompletionSound } from '../lib/sound';
 import {
@@ -589,6 +590,7 @@ interface ChatState {
   updateProvider: (id: string, patch: Partial<ProviderConfig>) => void;
   addCustomProvider: () => string;
   deleteProvider: (id: string) => void;
+  reorderProviders: (fromIndex: number, toIndex: number) => void;
 
   // Assistant CRUD
   addAssistant: (preset: Omit<AssistantPreset, 'id'>) => string;
@@ -755,10 +757,11 @@ export const useChatStore = create<ChatState>()(
             reasoningEffort: settings.reasoningEffort ?? 'auto',
           };
 
-          // Optional privacy-safe Web Search (runs BEFORE streaming the LLM reply)
+          // Optional privacy-safe Web Search (skip automatically for image/video generation models)
           let extraSystemPrompt: string | undefined;
           const webSearchCfg = settings.webSearch ?? DEFAULT_SETTINGS.webSearch;
-          if (webSearchCfg?.enabled && lastUserMsg?.content?.trim()) {
+          const isMediaModel = provider.protocol === 'openai' && detectMediaModelKind(model) !== null;
+          if (webSearchCfg?.enabled && !isMediaModel && lastUserMsg?.content?.trim()) {
             const searchMeta = await performWebSearch(
               lastUserMsg.content,
               webSearchCfg,
@@ -1058,6 +1061,23 @@ export const useChatStore = create<ChatState>()(
               };
             }
             return { providers: remaining, settings: nextSettings };
+          }),
+
+        reorderProviders: (fromIndex, toIndex) =>
+          set((state) => {
+            if (
+              fromIndex === toIndex ||
+              fromIndex < 0 ||
+              toIndex < 0 ||
+              fromIndex >= state.providers.length ||
+              toIndex >= state.providers.length
+            ) {
+              return {};
+            }
+            const next = state.providers.slice();
+            const [moved] = next.splice(fromIndex, 1);
+            next.splice(toIndex, 0, moved);
+            return { providers: next };
           }),
 
         addAssistant: (preset) => {
@@ -1518,6 +1538,20 @@ export const useChatStore = create<ChatState>()(
                 Boolean(p && typeof p === 'object' && typeof p.id === 'string' && Array.isArray(p.models)),
             )
           : currentState.providers;
+
+        // One-time upgrade migration: append newly added built-in popular providers (up to 15)
+        // for existing users WITHOUT overwriting their keys, order, or later deletions.
+        const persistedSchemaVer = persisted.settings?.providersSchemaVersion ?? 1;
+        let mergedProviders = validProviders.length > 0 ? [...validProviders] : [...currentState.providers];
+        if (persistedSchemaVer < 2) {
+          const existingIds = new Set(mergedProviders.map((p) => p.id));
+          for (const def of DEFAULT_PROVIDERS) {
+            if (!existingIds.has(def.id)) {
+              mergedProviders.push(def);
+            }
+          }
+        }
+
         const validAssistants = Array.isArray(persisted.assistants) && persisted.assistants.length > 0
           ? persisted.assistants
           : currentState.assistants;
@@ -1527,7 +1561,7 @@ export const useChatStore = create<ChatState>()(
           ...currentState,
           ...persisted,
           conversations: validConversations,
-          providers: validProviders.length > 0 ? validProviders : currentState.providers,
+          providers: mergedProviders,
           assistants: validAssistants,
           redactionLogs: validLogs,
           drafts:
@@ -1535,6 +1569,11 @@ export const useChatStore = create<ChatState>()(
           settings: {
             ...currentState.settings,
             ...(persisted.settings || {}),
+            providersSchemaVersion: 2,
+            webSearch: {
+              ...DEFAULT_SETTINGS.webSearch!,
+              ...((persisted.settings && persisted.settings.webSearch) || {}),
+            },
             privacy: {
               ...DEFAULT_SETTINGS.privacy,
               ...((persisted.settings && persisted.settings.privacy) || {}),

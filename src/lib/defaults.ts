@@ -19,7 +19,7 @@ export const REASONING_LEVELS: Array<{
   { value: 'high', label: '深度', shortLabel: '深度', desc: '充分推理，适合难题、数学与代码' },
 ];
 
-export const APP_VERSION = '0.2.7';
+export const APP_VERSION = '0.2.8';
 export const OFFICIAL_GITHUB_REPO = 'crazyxw6/NoriLess';
 
 export const ACCENT_PALETTES: Record<
@@ -283,7 +283,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   },
   autoTitle: true,
   maxContextMessages: 0,
+  translateFrom: 'en',
+  translateTo: 'zh-CN',
   githubRepo: 'crazyxw6/NoriLess',
+  providersSchemaVersion: 2,
   activeProviderId: 'deepseek',
   activeModel: 'deepseek-chat',
   activeAssistantId: 'general',
