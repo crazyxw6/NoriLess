@@ -21,6 +21,8 @@ import { Tooltip } from './Tooltip';
 import { confirmDialog } from './ConfirmDialog';
 import { safeFilename } from '../lib/export';
 import { openExternalUrl } from '../lib/openExternal';
+import { smartFetch } from '../lib/api';
+import { useChatStore } from '../store/useChatStore';
 
 interface MarkdownRendererProps {
   content: string;
@@ -417,13 +419,37 @@ function safeUrlTransform(url: string, key: string): string {
   return defaultUrlTransform(url);
 }
 
+const SAFE_IMAGE_MIME_RE = /^image\/(png|jpe?g|gif|webp|avif|bmp)\b/i;
+const MAX_FALLBACK_IMAGE_BYTES = 20 * 1024 * 1024;
+
 function ChatImage({ src, alt }: { src: string; alt: string }) {
   const [failed, setFailed] = useState(false);
+  const [failReason, setFailReason] = useState('');
+  const [fallbackSrc, setFallbackSrc] = useState<string | null>(null);
+  const [fallbackLoading, setFallbackLoading] = useState(false);
+  const [fallbackAttempted, setFallbackAttempted] = useState(false);
   const [zoomed, setZoomed] = useState(false);
+  const useLocalProxy = useChatStore((s) => s.settings.useLocalProxy);
+  const proxyMode = useChatStore((s) => s.settings.proxyMode);
+  const proxyUrl = useChatStore((s) => s.settings.proxyUrl);
+  const proxyBypass = useChatStore((s) => s.settings.proxyBypass);
 
   useEffect(() => {
     setFailed(false);
+    setFailReason('');
+    setFallbackAttempted(false);
+    setFallbackLoading(false);
+    setFallbackSrc((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
   }, [src]);
+
+  useEffect(() => {
+    return () => {
+      if (fallbackSrc) URL.revokeObjectURL(fallbackSrc);
+    };
+  }, [fallbackSrc]);
 
   useEffect(() => {
     if (!zoomed) return;
@@ -439,19 +465,96 @@ function ChatImage({ src, alt }: { src: string; alt: string }) {
   }, [zoomed]);
 
   const isHttp = /^https?:\/\//i.test(src);
+  const effectiveSrc = fallbackSrc || src;
+
+  const tryProxyFallback = async (force = false) => {
+    if (!isHttp || (!force && (fallbackAttempted || fallbackLoading))) {
+      setFailed(true);
+      return;
+    }
+    setFallbackAttempted(true);
+    setFallbackLoading(true);
+    setFailReason('');
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 25_000);
+    try {
+      const res = await smartFetch(
+        src,
+        {
+          method: 'GET',
+          headers: { Accept: 'image/avif,image/webp,image/png,image/*,*/*;q=0.8' },
+          signal: controller.signal,
+        },
+        {
+          useLocalProxy,
+          proxy: {
+            mode: proxyMode ?? 'system',
+            url: proxyUrl ?? '',
+            bypass: proxyBypass ?? 'localhost,127.0.0.1,::1',
+          },
+        },
+      );
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      const ctype = (res.headers.get('content-type') || '').trim();
+      if (ctype && !SAFE_IMAGE_MIME_RE.test(ctype) && !/octet-stream/i.test(ctype)) {
+        throw new Error(`不支持的图片格式 (${ctype.split(';')[0]})`);
+      }
+      const blob = await res.blob();
+      if (blob.size === 0) throw new Error('返回图片为空');
+      if (blob.size > MAX_FALLBACK_IMAGE_BYTES) throw new Error('图片超过 20MB 限制');
+      const finalBlob = SAFE_IMAGE_MIME_RE.test(blob.type)
+        ? blob
+        : new Blob([blob], { type: 'image/png' });
+      const objUrl = URL.createObjectURL(finalBlob);
+      setFallbackSrc(objUrl);
+      setFailed(false);
+    } catch (err) {
+      const msg =
+        (err as { name?: string })?.name === 'AbortError'
+          ? '代理加载超时'
+          : err instanceof Error
+            ? err.message
+            : String(err);
+      setFailReason(msg);
+      setFailed(true);
+    } finally {
+      window.clearTimeout(timer);
+      setFallbackLoading(false);
+    }
+  };
 
   const handleDownload = (e: React.MouseEvent) => {
     e.stopPropagation();
     const a = document.createElement('a');
-    a.href = src;
-    const ext = src.match(/^data:image\/(png|jpe?g|gif|webp)/i)?.[1]?.replace('jpeg', 'jpg') || 'png';
+    a.href = effectiveSrc;
+    const ext =
+      effectiveSrc.match(/^data:image\/(png|jpe?g|gif|webp)/i)?.[1]?.replace('jpeg', 'jpg') ||
+      src.match(/\.(png|jpe?g|gif|webp)(\?|$)/i)?.[1]?.toLowerCase() ||
+      'png';
     a.download = `${safeFilename(alt || 'noriless-image')}.${ext}`;
-    if (isHttp) a.target = '_blank';
+    if (!fallbackSrc && isHttp) a.target = '_blank';
     a.rel = 'noopener noreferrer';
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
   };
+
+  if (fallbackLoading) {
+    return (
+      <div
+        className="my-2 inline-flex max-w-full items-center gap-2 rounded-xl border px-3 py-2 text-xs"
+        style={{
+          backgroundColor: 'var(--bg-elevated)',
+          borderColor: 'var(--border-subtle)',
+          color: 'var(--text-secondary)',
+        }}
+      >
+        <span>正在通过内置通道加载图片...</span>
+      </div>
+    );
+  }
 
   if (failed) {
     return (
@@ -463,22 +566,39 @@ function ChatImage({ src, alt }: { src: string; alt: string }) {
           color: 'var(--text-secondary)',
         }}
       >
-        <span>图片加载失败{alt ? `（${alt}）` : ''}</span>
+        <span>
+          图片加载失败{alt ? `（${alt}）` : ''}
+          {failReason ? `：${failReason}` : ''}
+        </span>
         {isHttp && (
-          <a
-            href={src}
-            target="_blank"
-            rel="noopener noreferrer nofollow"
-            onClick={(e) => {
-              e.preventDefault();
-              void openExternalUrl(src);
-            }}
-            className="inline-flex cursor-pointer items-center gap-1 underline"
-            style={{ color: 'var(--accent)' }}
-          >
-            <span>打开原图</span>
-            <ExternalLink className="h-3 w-3" />
-          </a>
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                setFallbackAttempted(false);
+                setFailed(false);
+                void tryProxyFallback(true);
+              }}
+              className="cursor-pointer rounded-md border px-1.5 py-0.5 text-[11px] transition hover:bg-[var(--bg-hover)]"
+              style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
+            >
+              重试
+            </button>
+            <a
+              href={src}
+              target="_blank"
+              rel="noopener noreferrer nofollow"
+              onClick={(e) => {
+                e.preventDefault();
+                void openExternalUrl(src);
+              }}
+              className="inline-flex cursor-pointer items-center gap-1 underline"
+              style={{ color: 'var(--accent)' }}
+            >
+              <span>打开原图</span>
+              <ExternalLink className="h-3 w-3" />
+            </a>
+          </>
         )}
       </div>
     );
@@ -488,11 +608,16 @@ function ChatImage({ src, alt }: { src: string; alt: string }) {
     <>
       <span className="group/img relative my-2 inline-block max-w-full overflow-hidden rounded-xl border align-top" style={{ borderColor: 'var(--border-subtle)' }}>
         <img
-          src={src}
+          src={effectiveSrc}
           alt={alt}
-          loading="lazy"
           referrerPolicy="no-referrer"
-          onError={() => setFailed(true)}
+          onError={() => {
+            if (!fallbackSrc && !fallbackAttempted && isHttp) {
+              void tryProxyFallback();
+            } else {
+              setFailed(true);
+            }
+          }}
           onClick={() => setZoomed(true)}
           className="block max-h-[520px] max-w-full cursor-zoom-in object-contain"
         />
@@ -530,7 +655,7 @@ function ChatImage({ src, alt }: { src: string; alt: string }) {
           onClick={() => setZoomed(false)}
         >
           <img
-            src={src}
+            src={effectiveSrc}
             alt={alt}
             referrerPolicy="no-referrer"
             className="max-h-[90vh] max-w-[92vw] rounded-xl object-contain shadow-2xl"
