@@ -987,8 +987,9 @@ async fn update_download_and_install(
         }
         let asset_repo = parse_github_release_repo(&asset_url)?;
         let checksum_repo = parse_github_release_repo(&checksums_url)?;
-        if asset_repo != checksum_repo {
-            return Err("更新包与校验文件来源仓库不一致".to_string());
+        const OFFICIAL_GITHUB_REPO: &str = "crazyxw6/noriless";
+        if asset_repo != OFFICIAL_GITHUB_REPO || checksum_repo != OFFICIAL_GITHUB_REPO {
+            return Err("仅允许从 NoriLess 官方仓库下载更新".to_string());
         }
         if !checksums_url.to_lowercase().ends_with("/sha256sums.txt") {
             return Err("校验文件必须为 Release 中的 SHA256SUMS.txt".to_string());

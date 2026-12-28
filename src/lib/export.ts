@@ -121,6 +121,19 @@ export async function exportConversationMarkdown(
   return { saved: true, filename, method: 'download' };
 }
 
+function stripProxyCredentials(raw: string | undefined): string {
+  if (!raw) return '';
+  try {
+    const u = new URL(raw.includes('://') ? raw : `http://${raw}`);
+    if (!u.username && !u.password) return raw;
+    u.username = '';
+    u.password = '';
+    return u.toString().replace(/\/$/, '');
+  } catch {
+    return raw;
+  }
+}
+
 export function stripApiKeysFromBackup(backup: ExportBackup): ExportBackup {
   return {
     ...backup,
@@ -128,17 +141,53 @@ export function stripApiKeysFromBackup(backup: ExportBackup): ExportBackup {
       ...p,
       apiKey: '',
     })),
+    settings: backup.settings
+      ? {
+          ...backup.settings,
+          proxyUrl: stripProxyCredentials(backup.settings.proxyUrl),
+        }
+      : backup.settings,
   };
 }
 
-export function exportFullBackup(backup: ExportBackup, options?: { includeApiKeys?: boolean }): void {
+export async function exportFullBackup(
+  backup: ExportBackup,
+  options?: { includeApiKeys?: boolean; pickLocation?: boolean },
+): Promise<{ saved: boolean; filename: string; method: 'picker' | 'download' | 'cancelled' }> {
   const dateStr = new Date().toISOString().slice(0, 10);
+  const filename = `noriless-backup-${dateStr}.json`;
   const payload = options?.includeApiKeys ? backup : stripApiKeysFromBackup(backup);
-  triggerDownload(
-    `noriless-backup-${dateStr}.json`,
-    JSON.stringify(payload, null, 2),
-    'application/json;charset=utf-8',
-  );
+  const jsonText = JSON.stringify(payload, null, 2);
+
+  if (options?.pickLocation !== false && supportsSaveFilePicker()) {
+    try {
+      const picker = (window as unknown as {
+        showSaveFilePicker: (opts: {
+          suggestedName: string;
+          types: Array<{ description: string; accept: Record<string, string[]> }>;
+        }) => Promise<{
+          name?: string;
+          createWritable: () => Promise<{ write: (data: string) => Promise<void>; close: () => Promise<void> }>;
+        }>;
+      }).showSaveFilePicker;
+      const handle = await picker({
+        suggestedName: filename,
+        types: [{ description: 'NoriLess 备份文件 (JSON)', accept: { 'application/json': ['.json'] } }],
+      });
+      const writable = await handle.createWritable();
+      await writable.write(jsonText);
+      await writable.close();
+      return { saved: true, filename: handle.name || filename, method: 'picker' };
+    } catch (err) {
+      if ((err as { name?: string })?.name === 'AbortError') {
+        return { saved: false, filename, method: 'cancelled' };
+      }
+      // Fall through to standard download if picker fails
+    }
+  }
+
+  triggerDownload(filename, jsonText, 'application/json;charset=utf-8');
+  return { saved: true, filename, method: 'download' };
 }
 
 export function parseBackupFile(raw: string): ExportBackup {

@@ -37,11 +37,18 @@ import type {
   ThemeMode,
 } from '../types';
 import { useChatStore, type SettingsTab } from '../store/useChatStore';
-import { ACCENT_PALETTES, APP_VERSION, DEFAULT_SETTINGS, getModelDisplayName } from '../lib/defaults';
+import {
+  ACCENT_PALETTES,
+  APP_VERSION,
+  DEFAULT_SETTINGS,
+  getModelDisplayName,
+  OFFICIAL_GITHUB_REPO,
+} from '../lib/defaults';
 import { createRedactionContext, redactText } from '../lib/privacy';
 import { Select } from './Select';
 import { ModelIcon } from './ModelIcon';
 import { MarkdownRenderer } from './MarkdownRenderer';
+import { confirmDialog } from './ConfirmDialog';
 import { LANGUAGE_OPTIONS, useI18n } from '../lib/i18n';
 import { isImeComposing } from '../lib/ime';
 import {
@@ -820,13 +827,21 @@ function ProvidersTab() {
                 <button
                   type="button"
                   onClick={() => {
-                    if (window.confirm(`确定清空 ${selected.name} 下的全部模型吗？`)) {
-                      updateProvider(selected.id, {
-                        models: [],
-                        modelAliases: {},
-                        modelCapabilities: {},
+                    void (async () => {
+                      const ok = await confirmDialog({
+                        title: '清空模型列表',
+                        message: `确定清空 ${selected.name} 下的全部模型吗？`,
+                        confirmText: '清空',
+                        danger: true,
                       });
-                    }
+                      if (ok) {
+                        updateProvider(selected.id, {
+                          models: [],
+                          modelAliases: {},
+                          modelCapabilities: {},
+                        });
+                      }
+                    })();
                   }}
                   className="cursor-pointer rounded-lg border px-2 py-1 text-[11px] text-red-500 transition hover:bg-red-500/10"
                   style={{ borderColor: 'var(--border-subtle)' }}
@@ -1875,15 +1890,114 @@ function AppearanceTab() {
   );
 }
 
+type ProxyProtocol = 'http' | 'https' | 'socks5';
+
+interface ProxyFields {
+  protocol: ProxyProtocol;
+  host: string;
+  port: string;
+  username: string;
+  password: string;
+}
+
+function safeDecode(v: string): string {
+  try {
+    return decodeURIComponent(v);
+  } catch {
+    return v;
+  }
+}
+
+function parseProxyUrl(raw: string): ProxyFields {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) {
+    return { protocol: 'http', host: '', port: '', username: '', password: '' };
+  }
+  const hasScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed);
+  const candidate = hasScheme ? trimmed : `http://${trimmed}`;
+  try {
+    const u = new URL(candidate);
+    const scheme = u.protocol.replace(/:$/, '').toLowerCase();
+    const protocol: ProxyProtocol =
+      scheme === 'https'
+        ? 'https'
+        : scheme === 'socks5' || scheme === 'socks5h'
+          ? 'socks5'
+          : 'http';
+    const host = u.hostname.replace(/^\[|\]$/g, '');
+    return {
+      protocol,
+      host,
+      port: u.port || '',
+      username: safeDecode(u.username),
+      password: safeDecode(u.password),
+    };
+  } catch {
+    return { protocol: 'http', host: trimmed, port: '', username: '', password: '' };
+  }
+}
+
+function buildProxyUrl(fields: ProxyFields): string {
+  const rawHost = fields.host.trim().replace(/^\[|\]$/g, '');
+  if (!rawHost) return '';
+  const host = rawHost.includes(':') ? `[${rawHost}]` : rawHost;
+  const port = fields.port.trim().replace(/\D/g, '');
+  const portPart = port ? `:${port}` : '';
+  let authPart = '';
+  if (fields.username || fields.password) {
+    const user = encodeURIComponent(fields.username);
+    const pass = fields.password ? `:${encodeURIComponent(fields.password)}` : '';
+    authPart = `${user}${pass}@`;
+  }
+  return `${fields.protocol}://${authPart}${host}${portPart}`;
+}
+
+function maskProxyUrlCredentials(raw: string): string {
+  const f = parseProxyUrl(raw);
+  if (!f.host) return raw;
+  const host = f.host.includes(':') ? `[${f.host}]` : f.host;
+  const portPart = f.port ? `:${f.port}` : '';
+  const authPart = f.username
+    ? `${f.username}${f.password ? ':••••••' : ''}@`
+    : f.password
+      ? ':••••••@'
+      : '';
+  return `${f.protocol}://${authPart}${host}${portPart}`;
+}
+
 function ProxyTab() {
   const { t } = useI18n();
   const settings = useChatStore((s) => s.settings);
   const updateSettings = useChatStore((s) => s.updateSettings);
+  const vaultActive = useChatStore((s) => s.vaultActive);
 
   const [proxyDetected, setProxyDetected] = useState<boolean | null>(null);
   const [proxyStatus, setProxyStatus] = useState<LocalProxyStatus | null>(null);
   const [testingProxy, setTestingProxy] = useState(false);
   const [proxyTestMsg, setProxyTestMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [showProxyPwd, setShowProxyPwd] = useState(false);
+  const [proxyFields, setProxyFields] = useState<ProxyFields>(() =>
+    parseProxyUrl(settings.proxyUrl ?? ''),
+  );
+  const lastBuiltRef = useRef<string>(settings.proxyUrl ?? '');
+
+  useEffect(() => {
+    const incoming = settings.proxyUrl ?? '';
+    if (incoming !== lastBuiltRef.current) {
+      lastBuiltRef.current = incoming;
+      setProxyFields(parseProxyUrl(incoming));
+    }
+  }, [settings.proxyUrl]);
+
+  const updateProxyField = <K extends keyof ProxyFields>(key: K, value: ProxyFields[K]) => {
+    setProxyFields((prev) => {
+      const next = { ...prev, [key]: value };
+      const built = buildProxyUrl(next);
+      lastBuiltRef.current = built;
+      updateSettings({ proxyUrl: built });
+      return next;
+    });
+  };
 
   const refreshSystemProxy = async (force = false) => {
     const status = await fetchLocalProxyStatus(force);
@@ -1907,7 +2021,9 @@ function ProxyTab() {
     });
     setTestingProxy(false);
     if (res.ok) {
-      const via = res.effectiveProxy ? `经由 ${res.effectiveProxy}` : '直连';
+      const via = res.effectiveProxy
+        ? `经由 ${maskProxyUrlCredentials(res.effectiveProxy)}`
+        : '直连';
       setProxyTestMsg({
         type: 'ok',
         text: `连接成功（${via}，HTTP ${res.status}，耗时 ${res.latencyMs}ms）`,
@@ -2030,22 +2146,150 @@ function ProxyTab() {
           )}
 
           {(settings.proxyMode ?? 'system') === 'custom' && (
-            <div>
-              <label className="mb-1 block text-xs" style={{ color: 'var(--text-secondary)' }}>
-                {t.proxyAddress}
-              </label>
-              <input
-                type="text"
-                value={settings.proxyUrl ?? ''}
-                onChange={(e) => updateSettings({ proxyUrl: e.target.value })}
-                placeholder="例如：http://127.0.0.1:7890 或 socks5://127.0.0.1:7890"
-                className="w-full rounded-xl border px-3 py-2 font-mono text-xs outline-none"
-                style={{
-                  backgroundColor: 'var(--bg-app)',
-                  borderColor: 'var(--border-strong)',
-                  color: 'var(--text-primary)',
-                }}
-              />
+            <div className="space-y-3">
+              <div>
+                <label className="mb-1 block text-xs" style={{ color: 'var(--text-secondary)' }}>
+                  代理类型
+                </label>
+                <Select<ProxyProtocol>
+                  ariaLabel="代理类型"
+                  value={proxyFields.protocol}
+                  onChange={(protocol) => updateProxyField('protocol', protocol)}
+                  options={[
+                    { value: 'http', label: 'HTTP' },
+                    { value: 'https', label: 'HTTPS' },
+                    { value: 'socks5', label: 'SOCKS5' },
+                  ]}
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_140px]">
+                <div>
+                  <label className="mb-1 block text-xs" style={{ color: 'var(--text-secondary)' }}>
+                    主机
+                  </label>
+                  <input
+                    type="text"
+                    value={proxyFields.host}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      // Smart paste: pasting a full URL like socks5://127.0.0.1:7890 splits automatically
+                      if (/^[a-z][a-z0-9+.-]*:\/\//i.test(val.trim())) {
+                        const parsed = parseProxyUrl(val);
+                        setProxyFields(parsed);
+                        const built = buildProxyUrl(parsed);
+                        lastBuiltRef.current = built;
+                        updateSettings({ proxyUrl: built });
+                        return;
+                      }
+                      updateProxyField('host', val);
+                    }}
+                    placeholder="127.0.0.1"
+                    className="w-full rounded-xl border px-3 py-2 font-mono text-xs outline-none"
+                    style={{
+                      backgroundColor: 'var(--bg-app)',
+                      borderColor: 'var(--border-strong)',
+                      color: 'var(--text-primary)',
+                    }}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs" style={{ color: 'var(--text-secondary)' }}>
+                    端口
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={proxyFields.port}
+                    onChange={(e) => {
+                      const digits = e.target.value.replace(/\D/g, '').slice(0, 5);
+                      if (!digits || Number(digits) <= 65535) {
+                        updateProxyField('port', digits);
+                      }
+                    }}
+                    placeholder="7890"
+                    className="w-full rounded-xl border px-3 py-2 font-mono text-xs outline-none"
+                    style={{
+                      backgroundColor: 'var(--bg-app)',
+                      borderColor: 'var(--border-strong)',
+                      color: 'var(--text-primary)',
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs" style={{ color: 'var(--text-secondary)' }}>
+                    用户名（可选）
+                  </label>
+                  <input
+                    type="text"
+                    value={proxyFields.username}
+                    onChange={(e) => updateProxyField('username', e.target.value)}
+                    placeholder="无认证可留空"
+                    autoComplete="off"
+                    className="w-full rounded-xl border px-3 py-2 text-xs outline-none"
+                    style={{
+                      backgroundColor: 'var(--bg-app)',
+                      borderColor: 'var(--border-strong)',
+                      color: 'var(--text-primary)',
+                    }}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs" style={{ color: 'var(--text-secondary)' }}>
+                    密码（可选）
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showProxyPwd ? 'text' : 'password'}
+                      value={proxyFields.password}
+                      onChange={(e) => updateProxyField('password', e.target.value)}
+                      placeholder="无认证可留空"
+                      autoComplete="new-password"
+                      className="w-full rounded-xl border py-2 pr-9 pl-3 text-xs outline-none"
+                      style={{
+                        backgroundColor: 'var(--bg-app)',
+                        borderColor: 'var(--border-strong)',
+                        color: 'var(--text-primary)',
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowProxyPwd((v) => !v)}
+                      className="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer rounded-md p-1 transition hover:bg-[var(--bg-hover)]"
+                      style={{ color: 'var(--text-muted)' }}
+                      aria-label={showProxyPwd ? '隐藏密码' : '显示密码'}
+                    >
+                      {showProxyPwd ? (
+                        <EyeOff className="h-3.5 w-3.5" />
+                      ) : (
+                        <Eye className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {proxyFields.host.trim() && (
+                <div
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2 text-[11px]"
+                  style={{
+                    backgroundColor: 'var(--bg-elevated)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  <span className="truncate font-mono">
+                    {maskProxyUrlCredentials(buildProxyUrl(proxyFields))}
+                  </span>
+                  <span className="shrink-0" style={{ color: 'var(--text-muted)' }}>
+                    {proxyFields.password && vaultActive
+                      ? '密码已本地 AES-GCM 加密 · 立即生效'
+                      : '修改后立即生效，无需重启'}
+                  </span>
+                </div>
+              )}
             </div>
           )}
 
@@ -2134,11 +2378,14 @@ function GeneralTab() {
       const raw = await file.text();
       const backup = parseBackupFile(raw);
       const hasBackupKeys = backup.providers.some((p) => p.apiKey && p.apiKey.trim());
-      const ok = window.confirm(
-        `确认导入此备份？\n\n内含 ${backup.conversations.length} 个对话、${backup.providers.length} 个服务商、${backup.assistants.length} 个助手。\n当前进行的回复将被中止，现有对话列表会被备份内容替换。${
+      const ok = await confirmDialog({
+        title: '确认导入备份',
+        message: `内含 ${backup.conversations.length} 个对话、${backup.providers.length} 个服务商、${backup.assistants.length} 个助手。\n当前进行的回复将被中止，现有对话列表会被备份内容替换。${
           !hasBackupKeys ? '\n（此备份不含 API Key，将自动保留你当前已保存的密钥）' : ''
         }`,
-      );
+        confirmText: '确认导入',
+        danger: true,
+      });
       if (!ok) return;
       restoreBackup(backup, { keepExistingKeys: true });
       setNotice({ type: 'ok', text: `已恢复 ${backup.conversations.length} 个对话与配置！` });
@@ -2378,19 +2625,32 @@ function GeneralTab() {
           <button
             type="button"
             onClick={() => {
-              if (
-                exportIncludeKeys &&
-                !window.confirm('导出的 JSON 备份将包含明文 API Key，请勿发送给他人或上传到网盘。确定继续？')
-              ) {
-                return;
-              }
-              exportFullBackup(buildBackup(), { includeApiKeys: exportIncludeKeys });
-              setNotice({
-                type: 'ok',
-                text: exportIncludeKeys
-                  ? '备份已导出（含 API Key，请妥善保管）。'
-                  : '备份已导出（已自动剥离 API Key，可安心保存）。',
-              });
+              void (async () => {
+                if (exportIncludeKeys) {
+                  const ok = await confirmDialog({
+                    title: '导出含明文 API Key 的备份',
+                    message: '导出的 JSON 备份将包含明文 API Key，请勿发送给他人或上传到网盘。确定继续？',
+                    confirmText: '继续导出',
+                    danger: true,
+                  });
+                  if (!ok) return;
+                }
+                const res = await exportFullBackup(buildBackup(), {
+                  includeApiKeys: exportIncludeKeys,
+                  pickLocation: true,
+                });
+                if (!res.saved) return;
+                const where =
+                  res.method === 'picker'
+                    ? '你选择的位置'
+                    : '系统默认「下载 (Downloads)」文件夹';
+                setNotice({
+                  type: 'ok',
+                  text: exportIncludeKeys
+                    ? `已导出「${res.filename}」到${where}（含 API Key，请妥善保管）。`
+                    : `已导出「${res.filename}」到${where}（已自动剥离 API Key 与代理密码）。`,
+                });
+              })();
             }}
             className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-medium transition hover:bg-[var(--bg-hover)]"
             style={{ borderColor: 'var(--border-strong)' }}
@@ -2423,10 +2683,19 @@ function GeneralTab() {
           <button
             type="button"
             onClick={() => {
-              if (window.confirm(t.confirmResetDefaults)) {
-                resetSettingsKeepData();
-                setNotice({ type: 'ok', text: t.resetDefaults });
-              }
+              void (async () => {
+                const ok = await confirmDialog({
+                  title: t.resetDefaults,
+                  message: t.confirmResetDefaults,
+                  confirmText: t.resetDefaults,
+                  cancelText: t.cancel,
+                  danger: true,
+                });
+                if (ok) {
+                  resetSettingsKeepData();
+                  setNotice({ type: 'ok', text: t.resetDefaults });
+                }
+              })();
             }}
             className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-medium transition hover:bg-[var(--bg-hover)]"
             style={{ borderColor: 'var(--border-strong)', color: 'var(--text-secondary)' }}
@@ -2438,10 +2707,19 @@ function GeneralTab() {
           <button
             type="button"
             onClick={() => {
-              if (window.confirm(t.confirmClearAll)) {
-                clearAllConversations();
-                setNotice({ type: 'ok', text: t.clearAllChats });
-              }
+              void (async () => {
+                const ok = await confirmDialog({
+                  title: t.clearAllChats,
+                  message: t.confirmClearAll,
+                  confirmText: t.clearAllChats,
+                  cancelText: t.cancel,
+                  danger: true,
+                });
+                if (ok) {
+                  clearAllConversations();
+                  setNotice({ type: 'ok', text: t.clearAllChats });
+                }
+              })();
             }}
             className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-red-500/30 px-3.5 py-2 text-xs font-medium text-red-500 transition hover:bg-red-500/10"
           >
@@ -2465,7 +2743,6 @@ function formatBytesMB(bytes: number): string {
 function AboutTab() {
   const { t } = useI18n();
   const settings = useChatStore((s) => s.settings);
-  const updateSettings = useChatStore((s) => s.updateSettings);
 
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState<GithubUpdateResult | null>(null);
@@ -2526,18 +2803,11 @@ function AboutTab() {
   }, []);
 
   const handleCheckUpdate = async () => {
-    if (!settings.githubRepo?.trim()) {
-      setResult({
-        status: 'error',
-        message: '请先填入你的 GitHub 仓库（例如 用户名/NoriLess），发布到 GitHub 后即可一键检查更新。',
-      });
-      return;
-    }
     setChecking(true);
     setResult(null);
     setUpdateError(null);
     setProgress(null);
-    const res = await checkGithubUpdate(settings.githubRepo, APP_VERSION, {
+    const res = await checkGithubUpdate(OFFICIAL_GITHUB_REPO, APP_VERSION, {
       useLocalProxy: settings.useLocalProxy,
       proxy: {
         mode: settings.proxyMode ?? 'system',
@@ -2645,39 +2915,49 @@ function AboutTab() {
           {t.secUpdate}
         </h3>
         <div className="space-y-3 rounded-2xl border p-4" style={{ borderColor: 'var(--border-subtle)' }}>
-          <div>
-            <label className="mb-1 block text-xs" style={{ color: 'var(--text-secondary)' }}>
-              {t.githubRepoLabel}
-            </label>
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <input
-                type="text"
-                value={settings.githubRepo ?? ''}
-                onChange={(e) => updateSettings({ githubRepo: e.target.value })}
-                placeholder="例如：你的用户名/NoriLess"
-                disabled={updating}
-                className="flex-1 rounded-xl border px-3 py-2 font-mono text-xs outline-none disabled:opacity-60"
-                style={{
-                  backgroundColor: 'var(--bg-app)',
-                  borderColor: 'var(--border-strong)',
-                  color: 'var(--text-primary)',
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => void handleCheckUpdate()}
-                disabled={checking || updating}
-                className="inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-medium text-white transition hover:opacity-90 disabled:opacity-50"
-                style={{ backgroundColor: 'var(--accent)' }}
-              >
-                {checking ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <RefreshCw className="h-3.5 w-3.5" />
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 text-xs font-medium">
+                <span>当前版本</span>
+                <span
+                  className="rounded-md px-1.5 py-0.5 font-mono text-[11px]"
+                  style={{
+                    backgroundColor: 'var(--accent-soft)',
+                    color: 'var(--accent)',
+                  }}
+                >
+                  v{APP_VERSION}
+                </span>
+                {installMode && (
+                  <span
+                    className="rounded-md border px-1.5 py-0.5 text-[10px] font-normal"
+                    style={{
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    {installMode === 'nsis' ? '安装版' : '便携版'}
+                  </span>
                 )}
-                <span>{t.checkUpdate}</span>
-              </button>
+              </div>
+              <div className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                点击检查官方最新版本，发现更新后可一键下载并覆盖重启。
+              </div>
             </div>
+            <button
+              type="button"
+              onClick={() => void handleCheckUpdate()}
+              disabled={checking || updating}
+              className="inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-medium text-white transition hover:opacity-90 disabled:opacity-50"
+              style={{ backgroundColor: 'var(--accent)' }}
+            >
+              {checking ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5" />
+              )}
+              <span>{t.checkUpdate}</span>
+            </button>
           </div>
 
           {result && (
@@ -2808,19 +3088,17 @@ function AboutTab() {
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-            <span>检查与下载更新均自动复用你的「网络代理」设置，且仅请求 GitHub 官方 Releases 并校验 SHA-256。</span>
-            {settings.githubRepo?.trim() && /^[\w.-]+\/[\w.-]+$/.test(settings.githubRepo.trim()) && (
-              <a
-                href={`https://github.com/${settings.githubRepo.trim()}/releases`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex shrink-0 items-center gap-1 underline hover:opacity-80"
-                style={{ color: 'var(--accent)' }}
-              >
-                <span>历史版本 / 回退</span>
-                <ExternalLink className="h-3 w-3" />
-              </a>
-            )}
+            <span>自动复用「网络代理」设置，仅从官方 Releases 下载并校验 SHA-256。</span>
+            <a
+              href={`https://github.com/${OFFICIAL_GITHUB_REPO}/releases`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex shrink-0 items-center gap-1 underline hover:opacity-80"
+              style={{ color: 'var(--accent)' }}
+            >
+              <span>历史版本 / 回退</span>
+              <ExternalLink className="h-3 w-3" />
+            </a>
           </div>
         </div>
       </section>

@@ -69,6 +69,16 @@ function collectImageIds(messages: ChatMessage[]): string[] {
   return ids;
 }
 
+function hasProxyCredentials(raw: string): boolean {
+  if (!raw || isEncryptedSecret(raw)) return false;
+  try {
+    const u = new URL(raw.includes('://') ? raw : `http://${raw}`);
+    return Boolean(u.username || u.password);
+  } catch {
+    return raw.includes('@');
+  }
+}
+
 function transformStoredJsonForEncryption(raw: string): {
   json: string;
   needsAsyncEncrypt: boolean;
@@ -152,6 +162,20 @@ function transformStoredJsonForEncryption(raw: string): {
           ...nextSettings!,
           privacy: { ...nextSettings!.privacy, customTerms: '' },
         };
+      }
+    }
+
+    const rawProxyUrl = nextSettings?.proxyUrl ?? '';
+    if (hasProxyCredentials(rawProxyUrl)) {
+      const cachedProxy = getCachedCiphertext(rawProxyUrl);
+      if (cachedProxy && cachedProxy !== rawProxyUrl) {
+        changed = true;
+        nextSettings = { ...nextSettings!, proxyUrl: cachedProxy };
+      } else {
+        // NEVER write plaintext proxy credentials to localStorage
+        needsAsyncEncrypt = true;
+        changed = true;
+        nextSettings = { ...nextSettings!, proxyUrl: '' };
       }
     }
 
@@ -280,6 +304,9 @@ async function encryptAllProvidersInPlace(): Promise<void> {
     const encTerms =
       rawTerms && !isEncryptedSecret(rawTerms) ? await encryptSecret(rawTerms) : rawTerms;
 
+    const rawProxy = memState.settings.proxyUrl ?? '';
+    const encProxy = hasProxyCredentials(rawProxy) ? await encryptSecret(rawProxy) : rawProxy;
+
     const latestRaw = window.localStorage.getItem(STORAGE_KEY);
     if (!latestRaw) return;
     const latestParsed = JSON.parse(latestRaw) as {
@@ -312,6 +339,16 @@ async function encryptAllProvidersInPlace(): Promise<void> {
         ...finalSettings,
         privacy: { ...finalSettings.privacy, customTerms: encTerms },
       };
+    }
+
+    if (
+      finalSettings &&
+      encProxy &&
+      isEncryptedSecret(encProxy) &&
+      finalSettings.proxyUrl !== encProxy
+    ) {
+      changed = true;
+      finalSettings = { ...finalSettings, proxyUrl: encProxy };
     }
 
     if (changed) {
@@ -406,6 +443,9 @@ async function hydrateDecryptedApiKeys(): Promise<void> {
     const storedTerms = state.settings.privacy?.customTerms ?? '';
     const hasEncryptedTerms = Boolean(storedTerms && isEncryptedSecret(storedTerms));
     const hasPlaintextTerms = Boolean(storedTerms && !isEncryptedSecret(storedTerms));
+    const storedProxy = state.settings.proxyUrl ?? '';
+    const hasEncryptedProxy = Boolean(storedProxy && isEncryptedSecret(storedProxy));
+    const hasPlaintextProxy = hasProxyCredentials(storedProxy);
 
     let nextProviders = state.providers;
     let nextSettings = state.settings;
@@ -431,12 +471,18 @@ async function hydrateDecryptedApiKeys(): Promise<void> {
       shouldPatch = true;
     }
 
+    if (hasEncryptedProxy && active) {
+      const plainProxy = await decryptSecret(storedProxy);
+      nextSettings = { ...nextSettings, proxyUrl: plainProxy };
+      shouldPatch = true;
+    }
+
     useChatStore.setState({
       ...(shouldPatch ? { providers: nextProviders, settings: nextSettings } : {}),
       vaultActive: active,
     });
 
-    if ((hasPlaintextKey || hasPlaintextTerms) && active) {
+    if ((hasPlaintextKey || hasPlaintextTerms || hasPlaintextProxy) && active) {
       await encryptAllProvidersInPlace();
     }
   } catch {

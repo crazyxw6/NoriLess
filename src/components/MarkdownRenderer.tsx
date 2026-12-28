@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { useI18n } from '../lib/i18n';
 import { Tooltip } from './Tooltip';
+import { confirmDialog } from './ConfirmDialog';
 import { safeFilename } from '../lib/export';
 
 interface MarkdownRendererProps {
@@ -238,9 +239,15 @@ function CodeBlock({
                   type="button"
                   onClick={() => {
                     if (!allowNetwork) {
-                      if (window.confirm('允许此 HTML 预览加载外部 HTTPS 网络资源（如 CDN 脚本/图片）？\n仍会拦截 http:// 本机/内网请求与表单提交，请确认代码来源可信。')) {
-                        setAllowNetwork(true);
-                      }
+                      void (async () => {
+                        const ok = await confirmDialog({
+                          title: '允许预览加载外部资源',
+                          message:
+                            '允许此 HTML 预览加载外部 HTTPS 网络资源（如 CDN 脚本/图片）？\n仍会拦截 http:// 本机/内网请求与表单提交，请确认代码来源可信。',
+                          confirmText: '允许联网',
+                        });
+                        if (ok) setAllowNetwork(true);
+                      })();
                     } else {
                       setAllowNetwork(false);
                     }

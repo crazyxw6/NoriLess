@@ -15,6 +15,7 @@ import { getCategoryMeta } from '../lib/privacy';
 import { ModelIcon } from './ModelIcon';
 import { WindowControls } from './WindowControls';
 import { useI18n } from '../lib/i18n';
+import { confirmDialog } from './ConfirmDialog';
 import type { RedactionLogEntry } from '../types';
 
 function formatDayGroup(ts: number, isEn: boolean): string {
@@ -488,9 +489,16 @@ export function RedactionLogView() {
             <button
               type="button"
               onClick={() => {
-                if (window.confirm(isEn ? 'Clear all redaction log records?' : '确定清空全部脱敏观测记录吗？')) {
-                  clearRedactionLogs();
-                }
+                void (async () => {
+                  const ok = await confirmDialog({
+                    title: isEn ? 'Clear Redaction Logs' : '清空脱敏记录',
+                    message: isEn ? 'Clear all redaction log records?' : '确定清空全部脱敏观测记录吗？',
+                    confirmText: isEn ? 'Clear' : '清空',
+                    cancelText: isEn ? 'Cancel' : '取消',
+                    danger: true,
+                  });
+                  if (ok) clearRedactionLogs();
+                })();
               }}
               className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs text-red-500 transition hover:bg-red-500/10"
             >

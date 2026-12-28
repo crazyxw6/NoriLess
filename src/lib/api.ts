@@ -1541,17 +1541,17 @@ export async function testProviderConnection(
       model,
       {
         id: 'conn-test',
-        name: 'test',
+        name: 'Default',
         description: '',
-        systemPrompt: 'Reply with OK only.',
-        temperature: 0,
-        maxTokens: 16,
+        systemPrompt: 'You are a helpful and friendly assistant. Please reply briefly in one short sentence.',
+        temperature: 0.7,
+        maxTokens: 64,
       },
       [
         {
-          id: 'ping',
+          id: 'greeting',
           role: 'user',
-          content: 'ping',
+          content: 'Hi there! Could you greet me briefly and confirm you are ready to chat?',
           createdAt: Date.now(),
         },
       ],

@@ -21,6 +21,7 @@ import { Composer } from './components/Composer';
 import { SettingsModal } from './components/SettingsModal';
 import { RedactionLogView } from './components/RedactionLogView';
 import { WindowControls } from './components/WindowControls';
+import { ConfirmDialogHost, confirmDialog } from './components/ConfirmDialog';
 import { ACCENT_PALETTES } from './lib/defaults';
 import { isTauriRuntime } from './lib/api';
 import {
@@ -446,9 +447,16 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => {
-                    if (window.confirm(t.confirmClearMessages)) {
-                      clearConversationMessages(activeConv.id);
-                    }
+                    void (async () => {
+                      const ok = await confirmDialog({
+                        title: t.clearMessages,
+                        message: t.confirmClearMessages,
+                        confirmText: t.clearMessages,
+                        cancelText: t.cancel,
+                        danger: true,
+                      });
+                      if (ok) clearConversationMessages(activeConv.id);
+                    })();
                   }}
                   className="cursor-pointer rounded-lg p-1.5 transition hover:bg-[var(--bg-hover)]"
                   style={{ color: 'var(--text-secondary)' }}
@@ -699,6 +707,7 @@ export default function App() {
       </main>
 
       <SettingsModal />
+      <ConfirmDialogHost />
 
       {/* Export confirmation & save-location dialog */}
       {exportOpen && activeConv && (
