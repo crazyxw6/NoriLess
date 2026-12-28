@@ -49,9 +49,11 @@ Clean dark/light UI with official model icons, collapsible reasoning timer, per-
 ![NoriLess pure chat UI with thinking block and privacy shield badges](docs/screenshots/chat.png)
 
 ### Local Privacy Redaction & Diff Log
-Inspect every masked item side-by-side (masked preview vs. actual outbound payload sent to the vendor), including detection rules and AI reply scanning.
+Inspect every masked item side-by-side (masked preview vs. actual outbound payload sent to the vendor), including shape-preserving fake keys, detection rules, and AI reply scanning.
 
-![NoriLess local privacy redaction log and side-by-side diff view](docs/screenshots/redaction-log.png)
+![NoriLess local privacy redaction dashboard](docs/screenshots/redaction-log.png)
+
+![NoriLess side-by-side privacy redaction diff view](docs/screenshots/redaction-diff.png)
 
 ---
 
