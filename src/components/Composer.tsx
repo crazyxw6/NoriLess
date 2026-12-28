@@ -195,7 +195,8 @@ export function Composer() {
   const [uploadNotice, setUploadNotice] = useState<string | null>(null);
   const [longPasteCandidate, setLongPasteCandidate] = useState<string | null>(null);
 
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
+  const isEn = lang === 'en';
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -248,6 +249,14 @@ export function Composer() {
     REASONING_LEVELS.findIndex((l) => l.value === effort),
   );
   const currentLevel = REASONING_LEVELS[effortIndex];
+  const REASONING_SHORT_EN: Record<string, string> = {
+    auto: 'Auto',
+    off: 'Off',
+    low: 'Low',
+    medium: 'Med',
+    high: 'High',
+  };
+  const effortShort = isEn ? (REASONING_SHORT_EN[effort] || currentLevel.shortLabel) : currentLevel.shortLabel;
   const activeAssistantId = activeConv?.assistantId ?? settings.activeAssistantId;
 
   useEffect(() => {
@@ -775,7 +784,7 @@ export function Composer() {
                 title={`推理强度：${currentLevel.label}（${currentLevel.desc}）`}
               >
                 <Gauge className="h-3.5 w-3.5 shrink-0" />
-                <span>{currentLevel.shortLabel}</span>
+                <span>{effortShort}</span>
               </button>
 
               {reasoningOpen && (

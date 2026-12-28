@@ -1,7 +1,7 @@
 <div align="center">
   <img src="public/noriless-logo.png" alt="NoriLess Logo" width="112" />
   <h1>NoriLess</h1>
-  <p><strong>Thin, calm, less is more.</strong> &nbsp;·&nbsp; 薄而纯粹，少即是多。</p>
+  <p><strong>Thin, calm, less is more.</strong></p>
 
   <p>
     <strong>English</strong> &nbsp;|&nbsp;
@@ -46,14 +46,14 @@ No bloated workspaces, no forced accounts, no built-in proxy promos, no telemetr
 ### Pure Chat & Thinking Collapse
 Clean dark/light UI with official model icons, collapsible reasoning timer, per-message privacy badges, and instant search.
 
-![NoriLess pure chat UI with thinking block and privacy shield badges](docs/screenshots/chat.png)
+![NoriLess pure chat UI with thinking block and privacy shield badges](docs/screenshots/en/chat.png)
 
 ### Local Privacy Redaction & Diff Log
 Inspect every masked item side-by-side (masked preview vs. actual outbound payload sent to the vendor), including shape-preserving fake keys, detection rules, and AI reply scanning.
 
-![NoriLess local privacy redaction dashboard](docs/screenshots/redaction-log.png)
+![NoriLess local privacy redaction dashboard](docs/screenshots/en/redaction-log.png)
 
-![NoriLess side-by-side privacy redaction diff view](docs/screenshots/redaction-diff.png)
+![NoriLess side-by-side privacy redaction diff view](docs/screenshots/en/redaction-diff.png)
 
 ---
 

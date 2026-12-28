@@ -13,16 +13,18 @@ import { useChatStore } from '../store/useChatStore';
 import { DEFAULT_SETTINGS } from '../lib/defaults';
 import { getCategoryMeta } from '../lib/privacy';
 import { ModelIcon } from './ModelIcon';
+import { useI18n } from '../lib/i18n';
 import type { RedactionLogEntry } from '../types';
 
-function formatDayGroup(ts: number): string {
+function formatDayGroup(ts: number, isEn: boolean): string {
   const d = new Date(ts);
   const now = new Date();
   const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const startDay = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   const diffDays = Math.round((startToday - startDay) / 86400000);
-  if (diffDays === 0) return '今天';
-  if (diffDays === 1) return '昨天';
+  if (diffDays === 0) return isEn ? 'Today' : '今天';
+  if (diffDays === 1) return isEn ? 'Yesterday' : '昨天';
+  if (isEn) return `${d.toLocaleString('en-US', { month: 'short' })} ${d.getDate()}`;
   return `${d.getMonth() + 1}月${d.getDate()}日`;
 }
 
@@ -31,9 +33,9 @@ function formatTime(ts: number): string {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
-function formatFullTime(ts: number): string {
+function formatFullTime(ts: number, isEn: boolean): string {
   const d = new Date(ts);
-  return `${formatDayGroup(ts)} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+  return `${formatDayGroup(ts, isEn)} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
 }
 
 function highlightMaskedBefore(text: string): ReactNode[] {
@@ -85,7 +87,19 @@ const METHOD_LABEL: Record<string, string> = {
   seen: '之前见过',
 };
 
+const METHOD_LABEL_EN: Record<string, string> = {
+  rule: 'Rule',
+  custom: 'Custom term',
+  regex: 'Regex rule',
+  seen: 'Seen before',
+};
+
 export function RedactionLogView() {
+  const { lang } = useI18n();
+  const isEn = lang === 'en';
+  const catMeta = (cat: string) => getCategoryMeta(cat, lang);
+  const methodLabels = isEn ? METHOD_LABEL_EN : METHOD_LABEL;
+
   const redactionLogs = useChatStore((s) => s.redactionLogs);
   const settings = useChatStore((s) => s.settings);
   const updateSettings = useChatStore((s) => s.updateSettings);
@@ -149,7 +163,7 @@ export function RedactionLogView() {
         .reduce((sum, l) => sum + l.totalHits, 0);
       const d = new Date(start);
       buckets.push({
-        label: i === 0 ? '今天' : `${d.getMonth() + 1}月${d.getDate()}日`,
+        label: i === 0 ? (isEn ? 'Today' : '今天') : (isEn ? `${d.toLocaleString('en-US', { month: 'short' })} ${d.getDate()}` : `${d.getMonth() + 1}月${d.getDate()}日`),
         count,
         isToday: i === 0,
       });
@@ -194,7 +208,7 @@ export function RedactionLogView() {
   const groupedLogs = useMemo(() => {
     const groups: Array<{ day: string; entries: RedactionLogEntry[] }> = [];
     for (const log of filteredLogs) {
-      const day = formatDayGroup(log.timestamp);
+      const day = formatDayGroup(log.timestamp, isEn);
       const last = groups[groups.length - 1];
       if (last && last.day === day) {
         last.entries.push(log);
@@ -279,10 +293,10 @@ export function RedactionLogView() {
               style={{ color: 'var(--text-secondary)' }}
             >
               <ChevronLeft className="h-4 w-4" />
-              <span>脱敏记录</span>
+              <span>{isEn ? 'Redaction Log' : '脱敏记录'}</span>
             </button>
             <span style={{ color: 'var(--text-muted)' }}>/</span>
-            <span className="truncate font-medium">{formatFullTime(selectedEntry.timestamp)}</span>
+            <span className="truncate font-medium">{formatFullTime(selectedEntry.timestamp, isEn)}</span>
             <span
               className="hidden items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] sm:inline-flex"
               style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-secondary)' }}
@@ -298,7 +312,7 @@ export function RedactionLogView() {
               disabled={selectedIndex <= 0}
               onClick={() => setSelectedEntryId(filteredLogs[selectedIndex - 1].id)}
               className="cursor-pointer rounded-lg p-1.5 transition hover:bg-[var(--bg-hover)] disabled:opacity-30"
-              title="上一条"
+              title={isEn ? 'Previous' : '上一条'}
             >
               <ChevronUp className="h-4 w-4" />
             </button>
@@ -307,7 +321,7 @@ export function RedactionLogView() {
               disabled={selectedIndex >= filteredLogs.length - 1}
               onClick={() => setSelectedEntryId(filteredLogs[selectedIndex + 1].id)}
               className="cursor-pointer rounded-lg p-1.5 transition hover:bg-[var(--bg-hover)] disabled:opacity-30"
-              title="下一条"
+              title={isEn ? 'Next' : '下一条'}
             >
               <ChevronDown className="h-4 w-4" />
             </button>
@@ -319,8 +333,8 @@ export function RedactionLogView() {
           {/* Diff panes */}
           <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
             <div className="grid grid-cols-2 gap-3 px-1 text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
-              <div>本机原文预览（已安全遮蔽）</div>
-              <div>实际发往厂商的内容</div>
+              <div>{isEn ? 'Local original preview (safely masked)' : '本机原文预览（已安全遮蔽）'}</div>
+              <div>{isEn ? 'Sent to model provider' : '实际发往厂商的内容'}</div>
             </div>
 
             {selectedEntry.segments.length === 0 ? (
@@ -328,7 +342,7 @@ export function RedactionLogView() {
                 className="rounded-2xl border p-8 text-center text-xs"
                 style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
               >
-                该记录未保存文本片段。
+                {isEn ? 'No text segments stored for this record.' : '该记录未保存文本片段。'}
               </div>
             ) : (
               selectedEntry.segments.map((seg, idx) => (
@@ -352,7 +366,7 @@ export function RedactionLogView() {
                       <span className="font-medium">{seg.role}</span>
                       <span className="font-mono opacity-65">{seg.location}</span>
                     </div>
-                    <span className="opacity-75">{seg.hitCount} 处脱敏</span>
+                    <span className="opacity-75">{isEn ? `${seg.hitCount} masked` : `${seg.hitCount} 处脱敏`}</span>
                   </div>
                   <div className="grid divide-y md:grid-cols-2 md:divide-x md:divide-y-0" style={{ borderColor: 'var(--border-subtle)' }}>
                     <div className="p-3.5 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all">
@@ -379,14 +393,14 @@ export function RedactionLogView() {
             }}
           >
             <div className="flex items-center justify-between px-1 text-xs font-medium">
-              <span>命中详情（{selectedEntry.hits.length}）</span>
+              <span>{isEn ? `Detected items (${selectedEntry.hits.length})` : `命中详情（${selectedEntry.hits.length}）`}</span>
               <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                共 {selectedEntry.totalHits} 处
+                {isEn ? `${selectedEntry.totalHits} total` : `共 ${selectedEntry.totalHits} 处`}
               </span>
             </div>
 
             {selectedEntry.hits.map((hit, idx) => {
-              const meta = getCategoryMeta(hit.category);
+              const meta = catMeta(hit.category);
               return (
                 <div
                   key={`${hit.token}-${idx}`}
@@ -415,22 +429,22 @@ export function RedactionLogView() {
                     <span style={{ color: meta.color }}>{hit.token}</span>
                   </div>
 
-                  <div className="grid grid-cols-[56px_1fr] gap-y-0.5 pt-1 text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                    <span>查找方式</span>
+                  <div className="grid grid-cols-[64px_1fr] gap-y-0.5 pt-1 text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                    <span>{isEn ? 'Method' : '查找方式'}</span>
                     <span style={{ color: 'var(--text-secondary)' }}>
-                      {METHOD_LABEL[hit.method] || hit.method}
+                      {methodLabels[hit.method] || hit.method}
                     </span>
-                    <span>位置</span>
+                    <span>{isEn ? 'Location' : '位置'}</span>
                     <span className="truncate font-mono" style={{ color: 'var(--text-secondary)' }}>
                       {hit.location}
                     </span>
-                    <span>回复里</span>
+                    <span>{isEn ? 'In reply' : '回复里'}</span>
                     <span
                       style={{
                         color: hit.restored ? '#22c55e' : 'var(--text-muted)',
                       }}
                     >
-                      {hit.restored ? '已还原原样' : '未出现'}
+                      {hit.restored ? (isEn ? 'Restored locally' : '已还原原样') : (isEn ? 'Not seen' : '未出现')}
                     </span>
                   </div>
                 </div>
@@ -459,24 +473,24 @@ export function RedactionLogView() {
             style={{ color: 'var(--text-secondary)' }}
           >
             <ChevronLeft className="h-4 w-4" />
-            <span>返回对话</span>
+            <span>{isEn ? 'Back to chat' : '返回对话'}</span>
           </button>
           <span style={{ color: 'var(--text-muted)' }}>/</span>
-          <span className="font-semibold">脱敏记录</span>
+          <span className="font-semibold">{isEn ? 'Redaction Log' : '脱敏记录'}</span>
         </div>
 
         {redactionLogs.length > 0 && (
           <button
             type="button"
             onClick={() => {
-              if (window.confirm('确定清空全部脱敏观测记录吗？')) {
+              if (window.confirm(isEn ? 'Clear all redaction log records?' : '确定清空全部脱敏观测记录吗？')) {
                 clearRedactionLogs();
               }
             }}
             className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs text-red-500 transition hover:bg-red-500/10"
           >
             <Trash2 className="h-3.5 w-3.5" />
-            <span>清空记录</span>
+            <span>{isEn ? 'Clear logs' : '清空记录'}</span>
           </button>
         )}
       </header>
@@ -494,9 +508,9 @@ export function RedactionLogView() {
           >
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
-                <h2 className="text-sm font-semibold">没让厂商看到的</h2>
+                <h2 className="text-sm font-semibold">{isEn ? 'Kept hidden from providers' : '没让厂商看到的'}</h2>
                 <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
-                  每个请求离开这台电脑前在本机脱敏，回复里再换回原样
+                  {isEn ? 'Masked locally before leaving your device, restored cleanly in replies' : '每个请求离开这台电脑前在本机脱敏，回复里再换回原样'}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -506,7 +520,7 @@ export function RedactionLogView() {
                   className="cursor-pointer rounded-lg px-2 py-1 font-medium transition hover:bg-[var(--bg-hover)]"
                   style={{ color: 'var(--accent)' }}
                 >
-                  设置 › 隐私脱敏
+                  {isEn ? 'Settings › Privacy' : '设置 › 隐私脱敏'}
                 </button>
                 <button
                   type="button"
@@ -522,12 +536,12 @@ export function RedactionLogView() {
                   {privacy.enabled ? (
                     <>
                       <ShieldCheck className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
-                      <span>关闭脱敏</span>
+                      <span>{isEn ? 'Disable shield' : '关闭脱敏'}</span>
                     </>
                   ) : (
                     <>
                       <ShieldOff className="h-3.5 w-3.5" />
-                      <span>开启脱敏</span>
+                      <span>{isEn ? 'Enable shield' : '开启脱敏'}</span>
                     </>
                   )}
                 </button>
@@ -547,7 +561,7 @@ export function RedactionLogView() {
                         fontWeight: days === d ? 600 : 400,
                       }}
                     >
-                      {d} 天
+                      {isEn ? `${d}d` : `${d} 天`}
                     </button>
                   ))}
                 </div>
@@ -561,17 +575,17 @@ export function RedactionLogView() {
                   {summary.totalHits.toLocaleString()}
                 </div>
                 <div className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
-                  处已脱敏
+                  {isEn ? 'items redacted' : '处已脱敏'}
                 </div>
                 <div className="mt-3 flex flex-wrap gap-x-3 gap-y-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
-                  <span><strong className="font-semibold text-[var(--text-primary)]">{summary.uniqueCount}</strong> 不同的值</span>
-                  <span><strong className="font-semibold text-[var(--text-primary)]">{summary.requestCount}</strong> 请求</span>
+                  <span><strong className="font-semibold text-[var(--text-primary)]">{summary.uniqueCount}</strong> {isEn ? 'unique' : '不同的值'}</span>
+                  <span><strong className="font-semibold text-[var(--text-primary)]">{summary.requestCount}</strong> {isEn ? 'requests' : '请求'}</span>
                   <span style={{ color: summary.restoredValues > 0 ? '#22c55e' : undefined }}>
-                    <strong className="font-semibold">{summary.restoredValues}</strong> 已恢复
+                    <strong className="font-semibold">{summary.restoredValues}</strong> {isEn ? 'restored' : '已恢复'}
                   </span>
                   {summary.unrestoredValues > 0 && (
                     <span className="text-amber-500">
-                      <strong className="font-semibold">{summary.unrestoredValues}</strong> 未出现
+                      <strong className="font-semibold">{summary.unrestoredValues}</strong> {isEn ? 'not echoed' : '未出现'}
                     </span>
                   )}
                 </div>
@@ -593,14 +607,14 @@ export function RedactionLogView() {
                                 ? 'var(--border-strong)'
                                 : 'var(--bg-elevated)',
                           }}
-                          title={`${b.label}: ${b.count} 处`}
+                          title={isEn ? `${b.label}: ${b.count} masked` : `${b.label}: ${b.count} 处`}
                         />
                       );
                     })}
                   </div>
                   <div className="mt-1 flex justify-between text-[10px]" style={{ color: 'var(--text-muted)' }}>
                     <span>{summary.buckets[0]?.label}</span>
-                    <span>今天</span>
+                    <span>{isEn ? 'Today' : '今天'}</span>
                   </div>
                 </div>
               </div>
@@ -655,16 +669,16 @@ export function RedactionLogView() {
                     />
                     <div>
                       <div className="text-xs font-semibold">
-                        {summary.topProvider?.name || '模型厂商'}
+                        {summary.topProvider?.name || (isEn ? 'Provider' : '模型厂商')}
                       </div>
                       <div className="font-mono text-[10px]" style={{ color: 'var(--accent)' }}>
-                        0 原文泄露
+                        {isEn ? '0 plaintext leaked' : '0 原文泄露'}
                       </div>
                     </div>
                   </div>
                 </div>
                 <div className="mt-4 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                  NoriLess 在这台电脑上完成脱敏与还原，脱敏日志仅保存掩码预览
+                  {isEn ? 'All redaction & restoration happens locally — logs store masked previews only' : 'NoriLess 在这台电脑上完成脱敏与还原，脱敏日志仅保存掩码预览'}
                 </div>
               </div>
             </div>
@@ -685,7 +699,7 @@ export function RedactionLogView() {
                   color: viewMode === 'requests' ? 'var(--text-primary)' : 'var(--text-muted)',
                 }}
               >
-                按请求
+                {isEn ? 'By request' : '按请求'}
               </button>
               <button
                 type="button"
@@ -696,7 +710,7 @@ export function RedactionLogView() {
                   color: viewMode === 'values' ? 'var(--text-primary)' : 'var(--text-muted)',
                 }}
               >
-                按值
+                {isEn ? 'By value' : '按值'}
               </button>
             </div>
 
@@ -712,7 +726,7 @@ export function RedactionLogView() {
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="查找脱敏过的词或模型..."
+                placeholder={isEn ? 'Filter masked items or models...' : '查找脱敏过的词或模型...'}
                 className="w-full bg-transparent text-xs outline-none"
                 style={{ color: 'var(--text-primary)' }}
               />
@@ -731,10 +745,10 @@ export function RedactionLogView() {
                 color: selectedCategory === 'ALL' ? 'var(--accent)' : 'var(--text-secondary)',
               }}
             >
-              全部 {summary.totalHits}
+              {isEn ? `All ${summary.totalHits}` : `全部 ${summary.totalHits}`}
             </button>
             {categoryEntries.map(([cat, count]) => {
-              const meta = getCategoryMeta(cat);
+              const meta = catMeta(cat);
               const active = selectedCategory === cat;
               return (
                 <button
@@ -825,7 +839,7 @@ export function RedactionLogView() {
                           <div className="flex shrink-0 items-center gap-2">
                             <div className="hidden flex-wrap justify-end gap-1 md:flex">
                               {visibleCats.map(([cat, count]) => {
-                                const meta = getCategoryMeta(cat);
+                                const meta = catMeta(cat);
                                 return (
                                   <span
                                     key={cat}
@@ -870,7 +884,7 @@ export function RedactionLogView() {
               }}
             >
               {valueRows.map((row) => {
-                const meta = getCategoryMeta(row.category);
+                const meta = catMeta(row.category);
                 return (
                   <div
                     key={`${row.category}:${row.preview}`}
@@ -892,12 +906,12 @@ export function RedactionLogView() {
                       </span>
                     </div>
                     <div className="flex shrink-0 items-center gap-3 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                      <span>{row.requestCount} 次请求</span>
+                      <span>{isEn ? `${row.requestCount} reqs` : `${row.requestCount} 次请求`}</span>
                       <span className="font-mono font-semibold text-[var(--text-primary)]">
                         ×{row.totalCount}
                       </span>
                       <span style={{ color: row.restoredCount > 0 ? '#22c55e' : undefined }}>
-                        {row.restoredCount > 0 ? `已恢复 ${row.restoredCount}` : '未出现'}
+                        {row.restoredCount > 0 ? (isEn ? `Restored ${row.restoredCount}` : `已恢复 ${row.restoredCount}`) : (isEn ? 'Not seen' : '未出现')}
                       </span>
                     </div>
                   </div>

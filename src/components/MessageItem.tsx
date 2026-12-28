@@ -72,7 +72,8 @@ export const MessageItem = memo(function MessageItem({
   const [liveThinkingSec, setLiveThinkingSec] = useState('0.0');
   const [reasoningCopied, setReasoningCopied] = useState(false);
   const [previewImg, setPreviewImg] = useState<string | null>(null);
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
+  const isEn = lang === 'en';
   const userToggledReasoningRef = useRef(false);
   const thinkingScrollRef = useRef<HTMLDivElement>(null);
   const thinkingStartRef = useRef<number | null>(null);
@@ -315,7 +316,7 @@ export const MessageItem = memo(function MessageItem({
                 title="发送给模型厂商前已在本地自动脱敏敏感信息"
               >
                 <ShieldCheck className="h-3 w-3" />
-                <span>已脱敏 {message.redactedCount} 项</span>
+                <span>{isEn ? `${message.redactedCount} masked` : `已脱敏 ${message.redactedCount} 项`}</span>
               </span>
             )}
             <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
@@ -431,7 +432,7 @@ export const MessageItem = memo(function MessageItem({
               title="此回复或历史转发中已触发本地隐私脱敏（可在「脱敏记录」查看详情）"
             >
               <ShieldCheck className="h-3 w-3" />
-              <span>已脱敏 {message.redactedCount} 项</span>
+              <span>{isEn ? `${message.redactedCount} masked` : `已脱敏 ${message.redactedCount} 项`}</span>
             </span>
           )}
         </div>

@@ -25,27 +25,29 @@ export interface RedactionContext {
   totalOccurrences: number;
 }
 
-export const CATEGORY_META: Record<string, { label: string; color: string }> = {
-  SECRET: { label: '机密', color: '#eab308' },
-  PRIVATE_KEY: { label: '私钥', color: '#f59e0b' },
-  JWT: { label: 'JWT', color: '#f97316' },
-  TOKEN: { label: '令牌', color: '#fbbf24' },
-  PHONE: { label: '手机号', color: '#3b82f6' },
-  EMAIL: { label: '邮箱', color: '#14b8a6' },
-  UUID: { label: 'UUID', color: '#8b5cf6' },
-  ID_CARD: { label: '身份证', color: '#10b981' },
-  CARD: { label: '银行卡', color: '#06b6d4' },
-  USCC: { label: '信用代码', color: '#22c55e' },
-  IP: { label: 'IP', color: '#38bdf8' },
-  IPV6: { label: 'IPv6', color: '#0ea5e9' },
-  MAC: { label: 'MAC', color: '#6366f1' },
-  ADDRESS: { label: '地址', color: '#f43f5e' },
-  NUMBER: { label: '敏感数字', color: '#60a5fa' },
-  CUSTOM: { label: '自定义', color: '#a855f7' },
+export const CATEGORY_META: Record<string, { label: string; labelEn: string; color: string }> = {
+  SECRET: { label: '机密', labelEn: 'Secret', color: '#eab308' },
+  PRIVATE_KEY: { label: '私钥', labelEn: 'Private Key', color: '#f59e0b' },
+  JWT: { label: 'JWT', labelEn: 'JWT', color: '#f97316' },
+  TOKEN: { label: '令牌', labelEn: 'Token', color: '#fbbf24' },
+  PHONE: { label: '手机号', labelEn: 'Phone', color: '#3b82f6' },
+  EMAIL: { label: '邮箱', labelEn: 'Email', color: '#14b8a6' },
+  UUID: { label: 'UUID', labelEn: 'UUID', color: '#8b5cf6' },
+  ID_CARD: { label: '身份证', labelEn: 'ID Card', color: '#10b981' },
+  CARD: { label: '银行卡', labelEn: 'Card', color: '#06b6d4' },
+  USCC: { label: '信用代码', labelEn: 'USCC', color: '#22c55e' },
+  IP: { label: 'IP', labelEn: 'IP', color: '#38bdf8' },
+  IPV6: { label: 'IPv6', labelEn: 'IPv6', color: '#0ea5e9' },
+  MAC: { label: 'MAC', labelEn: 'MAC', color: '#6366f1' },
+  ADDRESS: { label: '地址', labelEn: 'Address', color: '#f43f5e' },
+  NUMBER: { label: '敏感数字', labelEn: 'Number', color: '#60a5fa' },
+  CUSTOM: { label: '自定义', labelEn: 'Custom', color: '#a855f7' },
 };
 
-export function getCategoryMeta(cat: string): { label: string; color: string } {
-  return CATEGORY_META[cat] ?? { label: cat, color: '#a1a1aa' };
+export function getCategoryMeta(cat: string, lang?: string): { label: string; color: string } {
+  const entry = CATEGORY_META[cat];
+  if (!entry) return { label: cat, color: '#a1a1aa' };
+  return { label: lang === 'en' ? entry.labelEn : entry.label, color: entry.color };
 }
 
 /**
