@@ -58,7 +58,174 @@ function getLocalProxyTokenHeaders(): Record<string, string> {
   return token ? { 'X-NoriLess-Token': token } : {};
 }
 
+export function isTauriRuntime(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
+let tauriCorePromise: Promise<typeof import('@tauri-apps/api/core')> | null = null;
+let tauriEventPromise: Promise<typeof import('@tauri-apps/api/event')> | null = null;
+
+function loadTauriCore() {
+  if (!tauriCorePromise) tauriCorePromise = import('@tauri-apps/api/core');
+  return tauriCorePromise;
+}
+
+function loadTauriEvent() {
+  if (!tauriEventPromise) tauriEventPromise = import('@tauri-apps/api/event');
+  return tauriEventPromise;
+}
+
+async function tauriFetch(
+  url: string,
+  init: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal },
+  proxy?: ProxySettings,
+): Promise<Response> {
+  const { invoke } = await loadTauriCore();
+  const { listen } = await loadTauriEvent();
+  const requestId =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
+  let settled = false;
+  let streamClosed = false;
+  let streamController: ReadableStreamDefaultController<Uint8Array> | null = null;
+
+  const cleanupListeners: Array<() => void> = [];
+  const cleanup = () => {
+    for (const unlisten of cleanupListeners) {
+      try {
+        unlisten();
+      } catch {
+        // ignore
+      }
+    }
+    cleanupListeners.length = 0;
+  };
+
+  const abortOnRust = () => {
+    void invoke('proxy_stream_abort', { requestId }).catch(() => {});
+  };
+
+  if (init.signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
+
+  let resolveResponse!: (res: Response) => void;
+  let rejectResponse!: (err: unknown) => void;
+  const responsePromise = new Promise<Response>((resolve, reject) => {
+    resolveResponse = resolve;
+    rejectResponse = reject;
+  });
+
+  const onAbort = () => {
+    abortOnRust();
+    cleanup();
+    if (!settled) {
+      settled = true;
+      rejectResponse(new DOMException('Aborted', 'AbortError'));
+    } else if (!streamClosed && streamController) {
+      streamClosed = true;
+      try {
+        streamController.error(new DOMException('Aborted', 'AbortError'));
+      } catch {
+        // ignore
+      }
+    }
+  };
+  init.signal?.addEventListener('abort', onAbort, { once: true });
+
+  const unStart = await listen<{ requestId: string; status: number; contentType: string }>(
+    'noriless-stream-start',
+    (event) => {
+      if (event.payload.requestId !== requestId || settled) return;
+      settled = true;
+      const bodyStream = new ReadableStream<Uint8Array>({
+        start(ctrl) {
+          streamController = ctrl;
+        },
+        cancel() {
+          streamClosed = true;
+          abortOnRust();
+          cleanup();
+        },
+      });
+      resolveResponse(
+        new Response(bodyStream, {
+          status: event.payload.status,
+          headers: { 'Content-Type': event.payload.contentType || 'application/octet-stream' },
+        }),
+      );
+    },
+  );
+  cleanupListeners.push(unStart);
+
+  const unChunk = await listen<{ requestId: string; chunk: number[] }>(
+    'noriless-stream-chunk',
+    (event) => {
+      if (event.payload.requestId !== requestId || streamClosed || !streamController) return;
+      try {
+        streamController.enqueue(new Uint8Array(event.payload.chunk));
+      } catch {
+        // ignore closed stream
+      }
+    },
+  );
+  cleanupListeners.push(unChunk);
+
+  const unDone = await listen<{ requestId: string; error?: string | null }>(
+    'noriless-stream-done',
+    (event) => {
+      if (event.payload.requestId !== requestId) return;
+      init.signal?.removeEventListener('abort', onAbort);
+      cleanup();
+      const errMsg = event.payload.error;
+      if (!settled) {
+        settled = true;
+        if (errMsg) {
+          rejectResponse(new Error(errMsg));
+        } else {
+          resolveResponse(new Response('', { status: 200 }));
+        }
+        return;
+      }
+      if (!streamClosed && streamController) {
+        streamClosed = true;
+        if (errMsg) {
+          streamController.error(new Error(errMsg));
+        } else {
+          streamController.close();
+        }
+      }
+    },
+  );
+  cleanupListeners.push(unDone);
+
+  try {
+    await invoke('proxy_stream_start', {
+      payload: {
+        requestId,
+        url,
+        method: init.method || 'GET',
+        headers: init.headers || {},
+        body: init.body,
+        proxy,
+      },
+    });
+  } catch (err) {
+    init.signal?.removeEventListener('abort', onAbort);
+    cleanup();
+    if (!settled) {
+      settled = true;
+      rejectResponse(err instanceof Error ? err : new Error(String(err)));
+    }
+  }
+
+  return responsePromise;
+}
+
 export async function isLocalProxyAvailable(): Promise<boolean> {
+  if (isTauriRuntime()) return true;
   if (proxyAvailableCache !== null) return proxyAvailableCache;
   const headers = getLocalProxyTokenHeaders();
   if (!headers['X-NoriLess-Token']) {
@@ -75,6 +242,14 @@ export async function isLocalProxyAvailable(): Promise<boolean> {
 }
 
 export async function fetchLocalProxyStatus(refresh = false): Promise<LocalProxyStatus | null> {
+  if (isTauriRuntime()) {
+    try {
+      const { invoke } = await loadTauriCore();
+      return (await invoke('proxy_get_system_proxy')) as LocalProxyStatus;
+    } catch {
+      return null;
+    }
+  }
   try {
     const res = await fetch(`/api/proxy/status${refresh ? '?refresh=1' : ''}`, {
       method: 'GET',
@@ -91,6 +266,14 @@ export async function testProxyConnection(
   proxy: ProxySettings,
   targetUrl = 'https://api.openai.com/v1/models',
 ): Promise<ProxyTestResult> {
+  if (isTauriRuntime()) {
+    try {
+      const { invoke } = await loadTauriCore();
+      return (await invoke('proxy_test', { url: targetUrl, proxy })) as ProxyTestResult;
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
   try {
     const res = await fetch('/api/proxy/test', {
       method: 'POST',
@@ -111,6 +294,9 @@ async function smartFetch(
   init: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal },
   options: RequestOptions,
 ): Promise<Response> {
+  if (isTauriRuntime()) {
+    return tauriFetch(url, init, options.proxy);
+  }
   const canProxy = options.useLocalProxy && (await isLocalProxyAvailable());
   if (canProxy) {
     return fetch('/api/proxy', {

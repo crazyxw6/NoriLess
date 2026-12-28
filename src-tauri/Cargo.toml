@@ -1,0 +1,25 @@
+[package]
+name = "noriless"
+version = "0.2.0"
+description = "Thin, calm, privacy-first local AI chat client"
+authors = ["NoriLess Contributors"]
+edition = "2021"
+
+[lib]
+name = "noriless_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "socks", "http2"] }
+futures-util = "0.3"
+url = "2"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.52"

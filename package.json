@@ -1,6 +1,6 @@
 {
   "name": "noriless",
-  "version": "1.0.0",
+  "version": "0.2.0",
   "description": "",
   "main": "index.js",
   "type": "module",
@@ -15,6 +15,7 @@
   "license": "ISC",
   "dependencies": {
     "@lobehub/icons-static-svg": "^1.107.0",
+    "@tauri-apps/api": "^2.13.0",
     "highlight.js": "^11.13.0",
     "jszip": "^3.10.2",
     "katex": "^0.19.4",
