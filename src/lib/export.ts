@@ -57,7 +57,7 @@ export function buildConversationMarkdown(
       lines.push('</details>');
       lines.push('');
     }
-    if (msg.content) {
+    if (msg.content && !msg.content.startsWith('__NORILESS_MEDIA_STATUS__:')) {
       lines.push(msg.content);
       lines.push('');
     }
@@ -146,7 +146,7 @@ export function stripApiKeysFromBackup(backup: ExportBackup): ExportBackup {
           ...backup.settings,
           proxyUrl: stripProxyCredentials(backup.settings.proxyUrl),
           webSearch: backup.settings.webSearch
-            ? { ...backup.settings.webSearch, tavilyApiKey: '' }
+            ? { ...backup.settings.webSearch, customApiKey: '', tavilyApiKey: '' }
             : backup.settings.webSearch,
         }
       : backup.settings,

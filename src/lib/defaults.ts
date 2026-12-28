@@ -5,6 +5,7 @@ import type {
   ProviderConfig,
   ReasoningEffort,
 } from '../types';
+import { DEFAULT_SHORTCUTS } from './shortcuts';
 
 export const REASONING_LEVELS: Array<{
   value: ReasoningEffort;
@@ -19,7 +20,7 @@ export const REASONING_LEVELS: Array<{
   { value: 'high', label: '深度', shortLabel: '深度', desc: '充分推理，适合难题、数学与代码' },
 ];
 
-export const APP_VERSION = '0.2.8';
+export const APP_VERSION = '0.2.9';
 export const OFFICIAL_GITHUB_REPO = 'crazyxw6/NoriLess';
 
 export const ACCENT_PALETTES: Record<
@@ -128,69 +129,6 @@ export const DEFAULT_PROVIDERS: ProviderConfig[] = [
     models: ['deepseek-ai/DeepSeek-V3', 'deepseek-ai/DeepSeek-R1', 'Qwen/Qwen2.5-72B-Instruct'],
   },
   {
-    id: 'moonshot',
-    name: '月之暗面 (Kimi)',
-    protocol: 'openai',
-    baseUrl: 'https://api.moonshot.cn/v1',
-    apiKey: '',
-    enabled: false,
-    models: ['moonshot-v1-8k', 'moonshot-v1-32k', 'moonshot-v1-128k'],
-  },
-  {
-    id: 'zhipu',
-    name: '智谱 AI (GLM)',
-    protocol: 'openai',
-    baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
-    apiKey: '',
-    enabled: false,
-    models: ['glm-4-plus', 'glm-4-air', 'glm-4-flash'],
-  },
-  {
-    id: 'dashscope',
-    name: '阿里云百炼 (Qwen)',
-    protocol: 'openai',
-    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-    apiKey: '',
-    enabled: false,
-    models: ['qwen-max', 'qwen-plus', 'qwen-turbo'],
-  },
-  {
-    id: 'volcengine',
-    name: '火山方舟 (豆包)',
-    protocol: 'openai',
-    baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
-    apiKey: '',
-    enabled: false,
-    models: ['doubao-1-5-pro-32k-250115', 'deepseek-r1-250120'],
-  },
-  {
-    id: 'minimax',
-    name: 'MiniMax',
-    protocol: 'openai',
-    baseUrl: 'https://api.minimax.chat/v1',
-    apiKey: '',
-    enabled: false,
-    models: ['MiniMax-Text-01', 'abab6.5s-chat'],
-  },
-  {
-    id: 'mistral',
-    name: 'Mistral AI',
-    protocol: 'openai',
-    baseUrl: 'https://api.mistral.ai/v1',
-    apiKey: '',
-    enabled: false,
-    models: ['mistral-large-latest', 'mistral-small-latest', 'codestral-latest'],
-  },
-  {
-    id: 'groq',
-    name: 'Groq',
-    protocol: 'openai',
-    baseUrl: 'https://api.groq.com/openai/v1',
-    apiKey: '',
-    enabled: false,
-    models: ['llama-3.3-70b-versatile', 'qwen-qwq-32b'],
-  },
-  {
     id: 'ollama',
     name: 'Ollama (本地模型)',
     protocol: 'openai',
@@ -240,6 +178,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   accentColor: 'nori',
   chatWidth: 'normal',
   sendShortcut: 'enter',
+  shortcuts: DEFAULT_SHORTCUTS,
   fontSize: 'base',
   expandReasoningByDefault: false,
   showMessageMeta: true,
@@ -258,8 +197,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
     enabled: false,
     engine: 'bing',
     maxResults: 6,
-    tavilyApiKey: '',
-    searxngUrl: '',
+    customUrl: '',
+    customApiKey: '',
+    customAuthHeader: 'bearer',
   },
   privacy: {
     enabled: true,

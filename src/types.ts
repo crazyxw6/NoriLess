@@ -28,14 +28,20 @@ export type SoundStyle =
 
 export type ProxyMode = 'system' | 'custom' | 'none';
 
-export type WebSearchEngine = 'bing' | 'duckduckgo' | 'tavily' | 'searxng';
+export type WebSearchEngine = 'bing' | 'duckduckgo' | 'custom';
+
+export type CustomSearchAuthHeader = 'bearer' | 'x-api-key';
 
 export interface WebSearchSettings {
   enabled: boolean;
   engine: WebSearchEngine;
   maxResults: number;
-  tavilyApiKey: string;
-  searxngUrl: string;
+  customUrl?: string;
+  customApiKey?: string;
+  customAuthHeader?: CustomSearchAuthHeader;
+  // Legacy optional fields kept for seamless upgrade migration
+  tavilyApiKey?: string;
+  searxngUrl?: string;
 }
 
 export interface WebSearchResultItem {
@@ -198,12 +204,27 @@ export interface Conversation {
   updatedAt: number;
 }
 
+export interface ShortcutBindingMap {
+  newChat: string;
+  searchChats: string;
+  searchInChat: string;
+  toggleSidebar: string;
+  openSettings: string;
+  doubleEscStop: boolean;
+}
+
+export interface ShortcutSettings {
+  enabled: boolean;
+  bindings: ShortcutBindingMap;
+}
+
 export interface AppSettings {
   language: LanguageMode;
   theme: ThemeMode;
   accentColor: AccentColor;
   chatWidth: ChatWidth;
   sendShortcut: SendShortcut;
+  shortcuts?: ShortcutSettings;
   fontSize: FontSize;
   expandReasoningByDefault: boolean;
   showMessageMeta: boolean;

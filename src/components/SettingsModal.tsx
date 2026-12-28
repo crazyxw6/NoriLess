@@ -12,6 +12,7 @@ import {
   Globe,
   GripVertical,
   Info,
+  Keyboard,
   Loader2,
   Palette,
   Pencil,
@@ -31,6 +32,7 @@ import type {
   AccentColor,
   ApiProtocol,
   ChatWidth,
+  CustomSearchAuthHeader,
   FontSize,
   LanguageMode,
   ProxyMode,
@@ -54,6 +56,12 @@ import { LANGUAGE_OPTIONS, useI18n } from '../lib/i18n';
 import { isImeComposing } from '../lib/ime';
 import { performWebSearch, WEB_SEARCH_ENGINES } from '../lib/webSearch';
 import {
+  DEFAULT_SHORTCUTS,
+  eventToShortcut,
+  formatShortcut,
+  mergeShortcutSettings,
+} from '../lib/shortcuts';
+import {
   TRANSLATE_SOURCE_OPTIONS,
   TRANSLATE_TARGET_OPTIONS,
 } from '../lib/translate';
@@ -63,6 +71,7 @@ import {
   checkGithubUpdate,
   fetchLocalProxyStatus,
   fetchProviderModels,
+  getOpenAIEndpoint,
   isLocalProxyAvailable,
   isTauriRuntime,
   testProviderConnection,
@@ -107,6 +116,7 @@ export function SettingsModal() {
     { id: 'appearance', label: t.tabAppearance, icon: Palette },
     { id: 'proxy', label: t.tabProxy, icon: Globe },
     { id: 'privacy', label: t.tabPrivacy, icon: ShieldCheck },
+    { id: 'shortcuts', label: t.tabShortcuts, icon: Keyboard },
     { id: 'general', label: t.tabGeneral, icon: Sliders },
     { id: 'about', label: t.tabAbout, icon: Info },
   ];
@@ -188,6 +198,7 @@ export function SettingsModal() {
             {settingsTab === 'appearance' && <AppearanceTab />}
             {settingsTab === 'proxy' && <ProxyTab />}
             {settingsTab === 'privacy' && <PrivacyTab />}
+            {settingsTab === 'shortcuts' && <ShortcutsTab />}
             {settingsTab === 'general' && <GeneralTab />}
             {settingsTab === 'about' && <AboutTab />}
           </div>
@@ -698,7 +709,13 @@ function ProvidersTab() {
               type="text"
               value={selected.baseUrl}
               onChange={(e) => updateProvider(selected.id, { baseUrl: e.target.value })}
-              placeholder="https://api.deepseek.com/v1"
+              placeholder={
+                selected.protocol === 'anthropic'
+                  ? 'https://api.anthropic.com'
+                  : selected.protocol === 'gemini'
+                    ? 'https://generativelanguage.googleapis.com'
+                    : 'https://api.deepseek.com/v1'
+              }
               className="w-full rounded-xl border px-3 py-2 text-xs outline-none"
               style={{
                 backgroundColor: 'var(--bg-surface)',
@@ -706,6 +723,58 @@ function ProvidersTab() {
                 color: 'var(--text-primary)',
               }}
             />
+            {(() => {
+              const raw = selected.baseUrl.trim();
+              if (!raw) {
+                return (
+                  <p className="mt-1.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    {selected.protocol === 'openai'
+                      ? '大多数 OpenAI 兼容服务商需以 /v1 结尾（如 https://api.example.com/v1）'
+                      : selected.protocol === 'anthropic'
+                        ? '填写站点根地址即可，系统会自动补全 /v1/messages'
+                        : '填写站点根地址即可，系统会自动补全 /v1beta/models/...'}
+                  </p>
+                );
+              }
+              const cleaned = raw.replace(/\/+$/, '');
+              const hasVersionSuffix = /\/v\d+(?:beta)?(?:\/|$)/i.test(cleaned);
+              const needsV1Hint =
+                selected.protocol === 'openai' &&
+                !hasVersionSuffix &&
+                !/\/chat\/completions$/i.test(cleaned);
+              const previewUrl =
+                selected.protocol === 'anthropic'
+                  ? /\/v1\/messages$/i.test(cleaned)
+                    ? cleaned
+                    : /\/v1$/i.test(cleaned)
+                      ? `${cleaned}/messages`
+                      : `${cleaned}/v1/messages`
+                  : selected.protocol === 'gemini'
+                    ? hasVersionSuffix
+                      ? `${cleaned}/models/{model}:streamGenerateContent`
+                      : `${cleaned}/v1beta/models/{model}:streamGenerateContent`
+                    : getOpenAIEndpoint(cleaned, '/chat/completions');
+
+              return (
+                <div className="mt-1.5 space-y-1">
+                  {needsV1Hint && (
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-amber-600 dark:text-amber-300">
+                      <span>大多数兼容接口需要加 /v1</span>
+                      <button
+                        type="button"
+                        onClick={() => updateProvider(selected.id, { baseUrl: `${cleaned}/v1` })}
+                        className="cursor-pointer rounded-md border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] font-medium transition hover:bg-amber-500/20"
+                      >
+                        + 补全 /v1
+                      </button>
+                    </div>
+                  )}
+                  <p className="truncate font-mono text-[10px]" style={{ color: 'var(--text-muted)' }} title={previewUrl}>
+                    实际请求：{previewUrl}
+                  </p>
+                </div>
+              );
+            })()}
           </div>
         </div>
 
@@ -2059,8 +2128,9 @@ function ProxyTab() {
       enabled: false,
       engine: 'bing' as WebSearchEngine,
       maxResults: 6,
-      tavilyApiKey: '',
-      searxngUrl: '',
+      customUrl: '',
+      customApiKey: '',
+      customAuthHeader: 'bearer' as CustomSearchAuthHeader,
     }),
     ...(settings.webSearch ?? {}),
   };
@@ -2274,58 +2344,94 @@ function ProxyTab() {
               />
             </div>
 
-            {webSearch.engine === 'tavily' && (
-              <div>
-                <label className="mb-1 block text-xs" style={{ color: 'var(--text-secondary)' }}>
-                  Tavily API Key
-                </label>
-                <div className="relative">
+            {webSearch.engine === 'custom' && (
+              <div className="space-y-3 border-t pt-3" style={{ borderColor: 'var(--border-subtle)' }}>
+                <div>
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <label className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                      搜索接口地址
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateWebSearch({
+                          customUrl: 'https://api.keenable.ai/v1/search',
+                          customAuthHeader: 'bearer',
+                        })
+                      }
+                      className="cursor-pointer rounded-md border px-1.5 py-0.5 text-[10px] transition hover:bg-[var(--bg-hover)]"
+                      style={{
+                        borderColor: 'var(--border-strong)',
+                        color: 'var(--accent)',
+                      }}
+                    >
+                      填入 Keenable 示例
+                    </button>
+                  </div>
                   <input
-                    type={showTavilyKey ? 'text' : 'password'}
-                    value={webSearch.tavilyApiKey}
-                    onChange={(e) => updateWebSearch({ tavilyApiKey: e.target.value })}
-                    placeholder="tvly-..."
-                    className="w-full rounded-xl border py-2 pr-9 pl-3 font-mono text-xs outline-none"
+                    type="text"
+                    value={webSearch.customUrl ?? ''}
+                    onChange={(e) => updateWebSearch({ customUrl: e.target.value })}
+                    placeholder="https://api.keenable.ai/v1/search"
+                    className="w-full rounded-xl border px-3 py-2 font-mono text-xs outline-none"
                     style={{
                       backgroundColor: 'var(--bg-app)',
                       borderColor: 'var(--border-strong)',
                       color: 'var(--text-primary)',
                     }}
                   />
-                  <button
-                    type="button"
-                    onClick={() => setShowTavilyKey((v) => !v)}
-                    className="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer rounded-md p-1 transition hover:bg-[var(--bg-hover)]"
-                    style={{ color: 'var(--text-muted)' }}
-                    aria-label={showTavilyKey ? '隐藏 Key' : '显示 Key'}
-                  >
-                    {showTavilyKey ? (
-                      <EyeOff className="h-3.5 w-3.5" />
-                    ) : (
-                      <Eye className="h-3.5 w-3.5" />
-                    )}
-                  </button>
+                  <p className="mt-1 text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                    支持 Keenable、Tavily、SearXNG 等兼容 JSON 搜索 API（优先 POST，404/405 自动回退 GET）。
+                  </p>
                 </div>
-              </div>
-            )}
 
-            {webSearch.engine === 'searxng' && (
-              <div>
-                <label className="mb-1 block text-xs" style={{ color: 'var(--text-secondary)' }}>
-                  SearXNG 实例地址
-                </label>
-                <input
-                  type="text"
-                  value={webSearch.searxngUrl}
-                  onChange={(e) => updateWebSearch({ searxngUrl: e.target.value })}
-                  placeholder="https://searx.example.com"
-                  className="w-full rounded-xl border px-3 py-2 font-mono text-xs outline-none"
-                  style={{
-                    backgroundColor: 'var(--bg-app)',
-                    borderColor: 'var(--border-strong)',
-                    color: 'var(--text-primary)',
-                  }}
-                />
+                <div>
+                  <label className="mb-1 block text-xs" style={{ color: 'var(--text-secondary)' }}>
+                    API Key（可选）
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showTavilyKey ? 'text' : 'password'}
+                      value={webSearch.customApiKey ?? ''}
+                      onChange={(e) => updateWebSearch({ customApiKey: e.target.value })}
+                      placeholder="填入你的搜索服务 API Key（留空可用于公开/自托管接口）"
+                      className="w-full rounded-xl border py-2 pr-9 pl-3 font-mono text-xs outline-none"
+                      style={{
+                        backgroundColor: 'var(--bg-app)',
+                        borderColor: 'var(--border-strong)',
+                        color: 'var(--text-primary)',
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowTavilyKey((v) => !v)}
+                      className="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer rounded-md p-1 transition hover:bg-[var(--bg-hover)]"
+                      style={{ color: 'var(--text-muted)' }}
+                      aria-label={showTavilyKey ? '隐藏 Key' : '显示 Key'}
+                    >
+                      {showTavilyKey ? (
+                        <EyeOff className="h-3.5 w-3.5" />
+                      ) : (
+                        <Eye className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs" style={{ color: 'var(--text-secondary)' }}>
+                    鉴权方式
+                  </label>
+                  <Select<CustomSearchAuthHeader>
+                    ariaLabel="鉴权方式"
+                    value={webSearch.customAuthHeader ?? 'bearer'}
+                    onChange={(customAuthHeader) => updateWebSearch({ customAuthHeader })}
+                    options={[
+                      { value: 'bearer', label: 'Authorization: Bearer（推荐，Keenable 兼容）' },
+                      { value: 'x-api-key', label: 'X-API-Key 请求头' },
+                    ]}
+                  />
+                </div>
               </div>
             )}
 
@@ -2718,21 +2824,6 @@ function GeneralTab() {
               value={settings.language ?? 'zh-CN'}
               onChange={(language) => updateSettings({ language })}
               options={LANGUAGE_OPTIONS}
-            />
-          </div>
-
-          <div>
-            <label className="mb-1 block text-xs" style={{ color: 'var(--text-secondary)' }}>
-              {t.sendShortcut}
-            </label>
-            <Select<SendShortcut>
-              ariaLabel={t.sendShortcut}
-              value={settings.sendShortcut}
-              onChange={(sendShortcut) => updateSettings({ sendShortcut })}
-              options={[
-                { value: 'enter', label: t.shortcutEnterOption },
-                { value: 'ctrl-enter', label: t.shortcutCtrlEnterOption },
-              ]}
             />
           </div>
 
@@ -3470,44 +3561,284 @@ function AboutTab() {
           </div>
         </div>
       </section>
+    </div>
+  );
+}
 
-      {/* Shortcuts */}
+type BindableShortcutKey =
+  | 'newChat'
+  | 'searchChats'
+  | 'searchInChat'
+  | 'toggleSidebar'
+  | 'openSettings';
+
+function ShortcutsTab() {
+  const settings = useChatStore((s) => s.settings);
+  const updateSettings = useChatStore((s) => s.updateSettings);
+  const { t } = useI18n();
+
+  const shortcuts = mergeShortcutSettings(settings.shortcuts);
+  const [recordingKey, setRecordingKey] = useState<BindableShortcutKey | null>(null);
+  const [conflictMsg, setConflictMsg] = useState<string | null>(null);
+
+  const items: Array<{ key: BindableShortcutKey; label: string; desc: string }> = [
+    { key: 'newChat', label: t.newChat, desc: '快速开启一段新对话（桌面端常用）' },
+    { key: 'searchChats', label: '搜索所有对话', desc: '聚焦左侧对话搜索框' },
+    { key: 'searchInChat', label: '搜索当前对话', desc: '在当前消息中查找关键词' },
+    { key: 'toggleSidebar', label: '切换侧边栏', desc: '展开或收起左侧对话列表' },
+    { key: 'openSettings', label: t.settingsTitle, desc: '打开设置窗口' },
+  ];
+
+  useEffect(() => {
+    if (!recordingKey) return;
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === 'Escape') {
+        setRecordingKey(null);
+        setConflictMsg(null);
+        return;
+      }
+      if (e.key === 'Backspace' || e.key === 'Delete') {
+        updateSettings({
+          shortcuts: {
+            ...shortcuts,
+            bindings: { ...shortcuts.bindings, [recordingKey]: '' },
+          },
+        });
+        setRecordingKey(null);
+        setConflictMsg(null);
+        return;
+      }
+      const combo = eventToShortcut(e);
+      if (!combo) return;
+
+      const conflict = items.find(
+        (it) => it.key !== recordingKey && shortcuts.bindings[it.key] === combo,
+      );
+      if (conflict) {
+        setConflictMsg(`快捷键 ${formatShortcut(combo)} 已被「${conflict.label}」占用`);
+        return;
+      }
+
+      updateSettings({
+        shortcuts: {
+          ...shortcuts,
+          bindings: { ...shortcuts.bindings, [recordingKey]: combo },
+        },
+      });
+      setRecordingKey(null);
+      setConflictMsg(null);
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [recordingKey, shortcuts, updateSettings]);
+
+  const handleResetDefaults = () => {
+    setRecordingKey(null);
+    setConflictMsg(null);
+    updateSettings({
+      sendShortcut: 'enter',
+      shortcuts: {
+        enabled: DEFAULT_SHORTCUTS.enabled,
+        bindings: { ...DEFAULT_SHORTCUTS.bindings },
+      },
+    });
+  };
+
+  return (
+    <div className="max-w-xl space-y-5">
+      {/* Master toggle + Reset */}
+      <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3.5" style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}>
+        <div className="min-w-0 flex-1">
+          <div className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
+            启用全局快捷键
+          </div>
+          <div className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+            关闭后禁用下方所有全局快捷键（保留基础输入框发送与 Esc 关闭弹窗）
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-2.5">
+          <button
+            type="button"
+            onClick={handleResetDefaults}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition hover:bg-[var(--bg-hover)]"
+            style={{
+              borderColor: 'var(--border-strong)',
+              color: 'var(--text-secondary)',
+            }}
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span>恢复默认</span>
+          </button>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={shortcuts.enabled}
+            aria-label="启用全局快捷键"
+            onClick={() => {
+              setRecordingKey(null);
+              setConflictMsg(null);
+              updateSettings({
+                shortcuts: { ...shortcuts, enabled: !shortcuts.enabled },
+              });
+            }}
+            className="relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors"
+            style={{
+              backgroundColor: shortcuts.enabled ? 'var(--accent)' : 'var(--border-strong)',
+            }}
+          >
+            <span
+              className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                shortcuts.enabled ? 'translate-x-5' : 'translate-x-0'
+              }`}
+            />
+          </button>
+        </div>
+      </section>
+
+      {/* Send shortcut mode */}
       <section className="space-y-2.5">
         <h3 className="text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
-          {t.secShortcuts}
+          {t.sendShortcut}
         </h3>
         <div
-          className="divide-y rounded-2xl border text-xs"
+          className="rounded-2xl border p-4"
           style={{ borderColor: 'var(--border-subtle)' }}
         >
-          {[
-            { label: t.scSend, key: settings.sendShortcut === 'enter' ? 'Enter' : 'Ctrl + Enter' },
-            { label: t.scNewline, key: settings.sendShortcut === 'enter' ? 'Shift + Enter' : 'Enter' },
-            { label: t.scPasteImage, key: 'Ctrl + V' },
-            { label: t.newChat, key: 'Ctrl + K' },
-            { label: t.searchChats.replace(/\.+$/, ''), key: 'Ctrl + /' },
-            { label: '搜索当前对话', key: 'Ctrl + F' },
-            { label: t.settingsTitle, key: 'Ctrl + ,' },
-            { label: '停止生成（防误触）', key: '双击 Esc' },
-            { label: t.scEscape, key: 'Escape' },
-          ].map((item) => (
-            <div
-              key={item.label}
-              className="flex items-center justify-between px-4 py-2.5"
-              style={{ borderColor: 'var(--border-subtle)' }}
-            >
-              <span style={{ color: 'var(--text-secondary)' }}>{item.label}</span>
-              <kbd
-                className="rounded-md border px-2 py-0.5 font-mono text-[11px]"
-                style={{
-                  backgroundColor: 'var(--bg-elevated)',
-                  borderColor: 'var(--border-strong)',
-                }}
+          <Select<SendShortcut>
+            ariaLabel={t.sendShortcut}
+            value={settings.sendShortcut}
+            onChange={(sendShortcut) => updateSettings({ sendShortcut })}
+            options={[
+              { value: 'enter', label: t.shortcutEnterOption },
+              { value: 'ctrl-enter', label: t.shortcutCtrlEnterOption },
+            ]}
+          />
+        </div>
+      </section>
+
+      {/* Custom global bindings */}
+      <section className={`space-y-2.5 transition-opacity ${shortcuts.enabled ? '' : 'pointer-events-none opacity-45'}`}>
+        <div className="flex items-center justify-between">
+          <h3 className="text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
+            自定义快捷键
+          </h3>
+          <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+            点击按键修改，按 Esc 取消
+          </span>
+        </div>
+
+        {conflictMsg && (
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-600 dark:text-amber-300">
+            {conflictMsg}
+          </div>
+        )}
+
+        <div
+          className="divide-y rounded-2xl border"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          {items.map((item) => {
+            const isRecording = recordingKey === item.key;
+            const binding = shortcuts.bindings[item.key];
+            return (
+              <div
+                key={item.key}
+                className="flex items-center justify-between gap-3 px-4 py-3"
+                style={{ borderColor: 'var(--border-subtle)' }}
               >
-                {item.key}
-              </kbd>
+                <div className="min-w-0">
+                  <div className="text-xs font-medium" style={{ color: 'var(--text-primary)' }}>
+                    {item.label}
+                  </div>
+                  <div className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    {item.desc}
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConflictMsg(null);
+                      setRecordingKey(isRecording ? null : item.key);
+                    }}
+                    className="min-w-[96px] cursor-pointer rounded-lg border px-2.5 py-1 font-mono text-[11px] transition"
+                    style={{
+                      backgroundColor: isRecording ? 'var(--accent-soft)' : 'var(--bg-elevated)',
+                      borderColor: isRecording ? 'var(--accent)' : 'var(--border-strong)',
+                      color: isRecording ? 'var(--accent)' : binding ? 'var(--text-primary)' : 'var(--text-muted)',
+                    }}
+                  >
+                    {isRecording ? '请按键...' : formatShortcut(binding)}
+                  </button>
+                  {binding && !isRecording && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateSettings({
+                          shortcuts: {
+                            ...shortcuts,
+                            bindings: { ...shortcuts.bindings, [item.key]: '' },
+                          },
+                        })
+                      }
+                      title="清除此快捷键"
+                      aria-label={`清除${item.label}快捷键`}
+                      className="cursor-pointer rounded-md p-1 transition hover:bg-[var(--bg-hover)]"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+
+          {/* Double-Esc stop streaming toggle */}
+          <div
+            className="flex items-center justify-between gap-3 px-4 py-3"
+            style={{ borderColor: 'var(--border-subtle)' }}
+          >
+            <div className="min-w-0">
+              <div className="text-xs font-medium" style={{ color: 'var(--text-primary)' }}>
+                双击 Esc 停止生成
+              </div>
+              <div className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                连续按两次 Esc 停止当前输出（防误触）
+              </div>
             </div>
-          ))}
+            <button
+              type="button"
+              role="switch"
+              aria-checked={shortcuts.bindings.doubleEscStop}
+              aria-label="双击 Esc 停止生成"
+              onClick={() =>
+                updateSettings({
+                  shortcuts: {
+                    ...shortcuts,
+                    bindings: {
+                      ...shortcuts.bindings,
+                      doubleEscStop: !shortcuts.bindings.doubleEscStop,
+                    },
+                  },
+                })
+              }
+              className="relative h-5 w-9 shrink-0 cursor-pointer rounded-full transition-colors"
+              style={{
+                backgroundColor: shortcuts.bindings.doubleEscStop
+                  ? 'var(--accent)'
+                  : 'var(--border-strong)',
+              }}
+            >
+              <span
+                className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                  shortcuts.bindings.doubleEscStop ? 'translate-x-4' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
         </div>
       </section>
     </div>

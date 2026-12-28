@@ -265,8 +265,9 @@ export function Composer() {
       enabled: false,
       engine: 'bing' as WebSearchEngine,
       maxResults: 6,
-      tavilyApiKey: '',
-      searxngUrl: '',
+      customUrl: '',
+      customApiKey: '',
+      customAuthHeader: 'bearer' as const,
     }),
     ...(settings.webSearch ?? {}),
   };
@@ -1038,6 +1039,8 @@ export function Composer() {
                 onClick={() => {
                   setReasoningOpen((v) => !v);
                   setAttachMenuOpen(false);
+                  setCtxMenuOpen(false);
+                  setSearchMenuOpen(false);
                 }}
                 className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-xs transition hover:bg-[var(--bg-hover)]"
                 style={{
@@ -1160,7 +1163,7 @@ export function Composer() {
               )}
             </div>
 
-            <span className="hidden text-[11px] lg:inline" style={{ color: 'var(--text-muted)' }}>
+            <span className="ml-1 hidden text-[11px] lg:inline" style={{ color: 'var(--text-muted)' }}>
               {settings.sendShortcut === 'enter'
                 ? t.shortcutEnterHint
                 : t.shortcutCtrlEnterHint}
@@ -1169,7 +1172,7 @@ export function Composer() {
               type="button"
               onClick={() => void handleSubmit()}
               disabled={!isStreaming && !canSend}
-              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl text-white transition disabled:cursor-not-allowed disabled:opacity-35"
+              className="ml-1 flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl text-white transition disabled:cursor-not-allowed disabled:opacity-35"
               style={{
                 backgroundColor: isStreaming ? '#ef4444' : 'var(--accent)',
               }}

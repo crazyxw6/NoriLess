@@ -267,11 +267,7 @@ export function Sidebar({
                           {conv.title}
                         </span>
                         <div
-                          className={`flex shrink-0 items-center gap-0.5 ${
-                            isActive
-                              ? 'opacity-100'
-                              : 'opacity-0 transition-opacity group-hover:opacity-100'
-                          }`}
+                          className="hidden shrink-0 items-center gap-0.5 group-hover:flex group-focus-within:flex"
                           onClick={(e) => e.stopPropagation()}
                         >
                           <button

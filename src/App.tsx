@@ -22,8 +22,10 @@ import { SettingsModal } from './components/SettingsModal';
 import { RedactionLogView } from './components/RedactionLogView';
 import { WindowControls } from './components/WindowControls';
 import { ConfirmDialogHost, confirmDialog } from './components/ConfirmDialog';
+import { ContextMenuHost } from './components/ContextMenu';
 import { ACCENT_PALETTES } from './lib/defaults';
 import { isTauriRuntime } from './lib/api';
+import { matchesShortcut, mergeShortcutSettings } from './lib/shortcuts';
 import {
   exportConversationMarkdown,
   safeFilename,
@@ -86,11 +88,26 @@ export default function App() {
   const [chatSearchIndex, setChatSearchIndex] = useState(0);
   const [visibleCount, setVisibleCount] = useState(60);
   const lastEscAtRef = useRef(0);
+  const toastTimerRef = useRef<number | null>(null);
   const chatSearchInputRef = useRef<HTMLInputElement>(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
-    window.setTimeout(() => setToast(null), 3500);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      setToast(null);
+    }, 3500);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
   }, []);
 
   const openExportDialog = () => {
@@ -225,35 +242,57 @@ export default function App() {
     : false;
 
   useEffect(() => {
+    const shortcuts = mergeShortcutSettings(settings.shortcuts);
+    if (!shortcuts.enabled) return;
+
     const onGlobalKey = (e: KeyboardEvent) => {
-      const mod = e.ctrlKey || e.metaKey;
-      if (mod) {
-        const key = e.key.toLowerCase();
-        if (key === 'k') {
-          e.preventDefault();
-          createConversation();
-        } else if (key === ',') {
-          e.preventDefault();
-          setSettingsOpen(true);
-        } else if (key === '/') {
-          e.preventDefault();
-          setDesktopSidebarOpen(true);
-          setMobileSidebarOpen(window.innerWidth < 768);
-          window.setTimeout(() => {
-            document.getElementById('noriless-sidebar-search')?.focus();
-          }, 60);
-        } else if (key === 'f' && activeView === 'chat' && activeConv && activeConv.messages.length > 0) {
-          e.preventDefault();
-          setChatSearchOpen(true);
-          window.setTimeout(() => chatSearchInputRef.current?.focus(), 30);
+      if (e.defaultPrevented) return;
+      const b = shortcuts.bindings;
+
+      if (matchesShortcut(e, b.newChat)) {
+        e.preventDefault();
+        createConversation();
+        return;
+      }
+      if (matchesShortcut(e, b.toggleSidebar)) {
+        e.preventDefault();
+        if (window.innerWidth < 768) {
+          setMobileSidebarOpen((v) => !v);
+        } else {
+          setDesktopSidebarOpen((v) => !v);
         }
+        return;
+      }
+      if (matchesShortcut(e, b.openSettings)) {
+        e.preventDefault();
+        setSettingsOpen(true);
+        return;
+      }
+      if (matchesShortcut(e, b.searchChats)) {
+        e.preventDefault();
+        setDesktopSidebarOpen(true);
+        setMobileSidebarOpen(window.innerWidth < 768);
+        window.setTimeout(() => {
+          document.getElementById('noriless-sidebar-search')?.focus();
+        }, 60);
+        return;
+      }
+      if (
+        matchesShortcut(e, b.searchInChat) &&
+        activeView === 'chat' &&
+        activeConv &&
+        activeConv.messages.length > 0
+      ) {
+        e.preventDefault();
+        setChatSearchOpen(true);
+        window.setTimeout(() => chatSearchInputRef.current?.focus(), 30);
         return;
       }
 
       // Double-Esc to stop streaming (prevents accidental single-Esc stop)
       if (
+        b.doubleEscStop &&
         e.key === 'Escape' &&
-        !e.defaultPrevented &&
         !exportOpen &&
         !useChatStore.getState().settingsOpen &&
         isConvStreaming
@@ -272,6 +311,7 @@ export default function App() {
     window.addEventListener('keydown', onGlobalKey);
     return () => window.removeEventListener('keydown', onGlobalKey);
   }, [
+    settings.shortcuts,
     createConversation,
     setSettingsOpen,
     activeView,
@@ -444,6 +484,11 @@ export default function App() {
                 >
                   <Download className="h-4 w-4" />
                 </button>
+                <span
+                  aria-hidden="true"
+                  className="mx-0.5 h-4 w-px shrink-0"
+                  style={{ backgroundColor: 'var(--border-subtle)' }}
+                />
                 <button
                   type="button"
                   onClick={() => {
@@ -708,6 +753,7 @@ export default function App() {
 
       <SettingsModal />
       <ConfirmDialogHost />
+      <ContextMenuHost />
 
       {/* Export confirmation & save-location dialog */}
       {exportOpen && activeConv && (

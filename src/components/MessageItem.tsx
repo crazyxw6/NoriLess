@@ -563,6 +563,20 @@ export const MessageItem = memo(function MessageItem({
     ? (message.reasoningDurationMs / 1000).toFixed(1)
     : null;
   const totalSeconds = message.durationMs ? (message.durationMs / 1000).toFixed(1) : null;
+  const isMediaStatusOnly = Boolean(
+    message.content && message.content.startsWith('__NORILESS_MEDIA_STATUS__:'),
+  );
+  const hasVisibleContent = Boolean(message.content && !isMediaStatusOnly);
+  const isMediaOnlyReply = Boolean(
+    hasVisibleContent &&
+      /^(!\[[^\]]*\]\([^)]+\)|\[[^\]]*\]\(https?:\/\/[^)]+\.(mp4|webm|mov)(\?[^)]*)?\))\s*$/i.test(
+        message.content.trim(),
+      ),
+  );
+  const hasTokenUsage = Boolean(
+    message.usage &&
+      ((message.usage.promptTokens ?? 0) > 0 || (message.usage.completionTokens ?? 0) > 0),
+  );
 
   return (
     <div id={`msg-${message.id}`} className={`group flex items-start gap-3 transition-shadow ${highlightRingClass}`}>
@@ -589,7 +603,7 @@ export const MessageItem = memo(function MessageItem({
           {showMessageMeta && totalSeconds && !isStreaming && (
             <span className="opacity-65">
               {totalSeconds}s
-              {message.content && !message.content.startsWith('__NORILESS_MEDIA_STATUS__:')
+              {hasVisibleContent && !isMediaOnlyReply
                 ? ` · ${message.content.length} ${t.chars}`
                 : ''}
             </span>
@@ -890,12 +904,7 @@ export const MessageItem = memo(function MessageItem({
         )}
 
         {/* Subtle token usage & speed metrics bar (RikkaHub-style) */}
-        {!isStreaming &&
-          showMessageMeta &&
-          ((message.usage &&
-            ((message.usage.promptTokens ?? 0) > 0 ||
-              (message.usage.completionTokens ?? 0) > 0)) ||
-            (message.durationMs && message.durationMs >= 200)) && (
+        {!isStreaming && showMessageMeta && hasTokenUsage && (
           <div
             className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 font-mono text-[11px]"
             style={{ color: 'var(--text-muted)' }}
@@ -921,7 +930,7 @@ export const MessageItem = memo(function MessageItem({
                   {(message.usage!.completionTokens! / (message.durationMs / 1000)).toFixed(1)} tok/s
                 </span>
               )}
-            {message.durationMs !== undefined && message.durationMs >= 200 && (
+            {!totalSeconds && message.durationMs !== undefined && message.durationMs >= 200 && (
               <span className="inline-flex items-center gap-1" title="总耗时">
                 <Clock className="h-3 w-3 opacity-75" />
                 {(message.durationMs / 1000).toFixed(1)}s
@@ -932,8 +941,14 @@ export const MessageItem = memo(function MessageItem({
 
         {/* Hover action bar (with crisp instant pill tooltips) */}
         {!isStreaming && (
-          <div className="flex items-center gap-0.5 pt-0.5 opacity-0 transition-opacity group-hover:opacity-100">
-            {message.content && (
+          <div
+            className={`flex items-center gap-0.5 pt-0.5 transition-opacity ${
+              translationOpen || modelPickerOpen
+                ? 'opacity-100'
+                : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'
+            }`}
+          >
+            {hasVisibleContent && (
               <Tooltip label={copied ? t.copied : t.copy} position="bottom">
                 <button
                   type="button"
@@ -950,7 +965,7 @@ export const MessageItem = memo(function MessageItem({
                 </button>
               </Tooltip>
             )}
-            {message.content && !message.content.startsWith('__NORILESS_MEDIA_STATUS__:') && (
+            {hasVisibleContent && (
               <Tooltip label={translationOpen ? '收起译文' : '翻译'} position="bottom">
                 <button
                   type="button"
@@ -1022,7 +1037,7 @@ export const MessageItem = memo(function MessageItem({
                 )}
               </div>
             )}
-            {message.content && (
+            {hasVisibleContent && (
               <Tooltip label="导出此条 Markdown" position="bottom">
                 <button
                   type="button"

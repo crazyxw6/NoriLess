@@ -20,6 +20,7 @@ import {
 } from '../lib/defaults';
 import { streamChatCompletion } from '../lib/api';
 import { detectMediaModelKind } from '../lib/mediaGen';
+import { mergeShortcutSettings } from '../lib/shortcuts';
 import { formatSearchContextForPrompt, performWebSearch } from '../lib/webSearch';
 import { playCompletionSound } from '../lib/sound';
 import {
@@ -181,21 +182,29 @@ function transformStoredJsonForEncryption(raw: string): {
       }
     }
 
-    const rawTavilyKey = nextSettings?.webSearch?.tavilyApiKey ?? '';
-    if (rawTavilyKey && !isEncryptedSecret(rawTavilyKey)) {
-      const cachedTavily = getCachedCiphertext(rawTavilyKey);
-      if (cachedTavily && cachedTavily !== rawTavilyKey) {
+    const rawSearchKey =
+      nextSettings?.webSearch?.customApiKey || nextSettings?.webSearch?.tavilyApiKey || '';
+    if (rawSearchKey && !isEncryptedSecret(rawSearchKey)) {
+      const cachedSearchKey = getCachedCiphertext(rawSearchKey);
+      const isCustom = Boolean(nextSettings?.webSearch?.customApiKey);
+      if (cachedSearchKey && cachedSearchKey !== rawSearchKey) {
         changed = true;
         nextSettings = {
           ...nextSettings!,
-          webSearch: { ...nextSettings!.webSearch!, tavilyApiKey: cachedTavily },
+          webSearch: {
+            ...nextSettings!.webSearch!,
+            ...(isCustom ? { customApiKey: cachedSearchKey } : { tavilyApiKey: cachedSearchKey }),
+          },
         };
       } else {
         needsAsyncEncrypt = true;
         changed = true;
         nextSettings = {
           ...nextSettings!,
-          webSearch: { ...nextSettings!.webSearch!, tavilyApiKey: '' },
+          webSearch: {
+            ...nextSettings!.webSearch!,
+            ...(isCustom ? { customApiKey: '' } : { tavilyApiKey: '' }),
+          },
         };
       }
     }
@@ -328,6 +337,12 @@ async function encryptAllProvidersInPlace(): Promise<void> {
     const rawProxy = memState.settings.proxyUrl ?? '';
     const encProxy = hasProxyCredentials(rawProxy) ? await encryptSecret(rawProxy) : rawProxy;
 
+    const rawCustomSearchKey = memState.settings.webSearch?.customApiKey ?? '';
+    const encCustomSearchKey =
+      rawCustomSearchKey && !isEncryptedSecret(rawCustomSearchKey)
+        ? await encryptSecret(rawCustomSearchKey)
+        : rawCustomSearchKey;
+
     const rawTavily = memState.settings.webSearch?.tavilyApiKey ?? '';
     const encTavily =
       rawTavily && !isEncryptedSecret(rawTavily) ? await encryptSecret(rawTavily) : rawTavily;
@@ -374,6 +389,19 @@ async function encryptAllProvidersInPlace(): Promise<void> {
     ) {
       changed = true;
       finalSettings = { ...finalSettings, proxyUrl: encProxy };
+    }
+
+    if (
+      finalSettings?.webSearch &&
+      encCustomSearchKey &&
+      isEncryptedSecret(encCustomSearchKey) &&
+      finalSettings.webSearch.customApiKey !== encCustomSearchKey
+    ) {
+      changed = true;
+      finalSettings = {
+        ...finalSettings,
+        webSearch: { ...finalSettings.webSearch, customApiKey: encCustomSearchKey },
+      };
     }
 
     if (
@@ -484,6 +512,13 @@ async function hydrateDecryptedApiKeys(): Promise<void> {
     const storedProxy = state.settings.proxyUrl ?? '';
     const hasEncryptedProxy = Boolean(storedProxy && isEncryptedSecret(storedProxy));
     const hasPlaintextProxy = hasProxyCredentials(storedProxy);
+    const storedCustomSearchKey = state.settings.webSearch?.customApiKey ?? '';
+    const hasEncryptedCustomSearch = Boolean(
+      storedCustomSearchKey && isEncryptedSecret(storedCustomSearchKey),
+    );
+    const hasPlaintextCustomSearch = Boolean(
+      storedCustomSearchKey && !isEncryptedSecret(storedCustomSearchKey),
+    );
     const storedTavily = state.settings.webSearch?.tavilyApiKey ?? '';
     const hasEncryptedTavily = Boolean(storedTavily && isEncryptedSecret(storedTavily));
     const hasPlaintextTavily = Boolean(storedTavily && !isEncryptedSecret(storedTavily));
@@ -518,6 +553,15 @@ async function hydrateDecryptedApiKeys(): Promise<void> {
       shouldPatch = true;
     }
 
+    if (hasEncryptedCustomSearch && active && nextSettings.webSearch) {
+      const plainCustomSearch = await decryptSecret(storedCustomSearchKey);
+      nextSettings = {
+        ...nextSettings,
+        webSearch: { ...nextSettings.webSearch, customApiKey: plainCustomSearch },
+      };
+      shouldPatch = true;
+    }
+
     if (hasEncryptedTavily && active && nextSettings.webSearch) {
       const plainTavily = await decryptSecret(storedTavily);
       nextSettings = {
@@ -532,7 +576,14 @@ async function hydrateDecryptedApiKeys(): Promise<void> {
       vaultActive: active,
     });
 
-    if ((hasPlaintextKey || hasPlaintextTerms || hasPlaintextProxy || hasPlaintextTavily) && active) {
+    if (
+      (hasPlaintextKey ||
+        hasPlaintextTerms ||
+        hasPlaintextProxy ||
+        hasPlaintextCustomSearch ||
+        hasPlaintextTavily) &&
+      active
+    ) {
       await encryptAllProvidersInPlace();
     }
   } catch {
@@ -546,6 +597,7 @@ export type SettingsTab =
   | 'appearance'
   | 'proxy'
   | 'privacy'
+  | 'shortcuts'
   | 'general'
   | 'about';
 
@@ -1539,11 +1591,27 @@ export const useChatStore = create<ChatState>()(
             )
           : currentState.providers;
 
-        // One-time upgrade migration: append newly added built-in popular providers (up to 15)
-        // for existing users WITHOUT overwriting their keys, order, or later deletions.
+        // One-time upgrade migration (v3): trim built-in providers down to the top 8 popular ones.
+        // Preserves any provider the user already enabled, added as custom, or filled with an API key.
+        const RETIRED_DEFAULT_PROVIDER_IDS = new Set([
+          'moonshot',
+          'zhipu',
+          'dashscope',
+          'volcengine',
+          'minimax',
+          'mistral',
+          'groq',
+        ]);
         const persistedSchemaVer = persisted.settings?.providersSchemaVersion ?? 1;
         let mergedProviders = validProviders.length > 0 ? [...validProviders] : [...currentState.providers];
-        if (persistedSchemaVer < 2) {
+        if (persistedSchemaVer < 3) {
+          mergedProviders = mergedProviders.filter(
+            (p) =>
+              !RETIRED_DEFAULT_PROVIDER_IDS.has(p.id) ||
+              Boolean(p.isCustom) ||
+              Boolean(p.enabled) ||
+              Boolean(p.apiKey && p.apiKey.trim()),
+          );
           const existingIds = new Set(mergedProviders.map((p) => p.id));
           for (const def of DEFAULT_PROVIDERS) {
             if (!existingIds.has(def.id)) {
@@ -1569,15 +1637,40 @@ export const useChatStore = create<ChatState>()(
           settings: {
             ...currentState.settings,
             ...(persisted.settings || {}),
-            providersSchemaVersion: 2,
-            webSearch: {
-              ...DEFAULT_SETTINGS.webSearch!,
-              ...((persisted.settings && persisted.settings.webSearch) || {}),
-            },
+            providersSchemaVersion: 3,
+            webSearch: (() => {
+              const savedWs = (persisted.settings && persisted.settings.webSearch) || ({} as Record<string, unknown>);
+              const rawEngine = String((savedWs as { engine?: string }).engine || 'bing');
+              const base = {
+                ...DEFAULT_SETTINGS.webSearch!,
+                ...savedWs,
+              };
+              if (rawEngine === 'tavily') {
+                return {
+                  ...base,
+                  engine: base.tavilyApiKey ? ('custom' as const) : ('bing' as const),
+                  customUrl: base.customUrl || (base.tavilyApiKey ? 'https://api.tavily.com/search' : ''),
+                  customApiKey: base.customApiKey || base.tavilyApiKey || '',
+                  customAuthHeader: base.customAuthHeader || ('bearer' as const),
+                };
+              }
+              if (rawEngine === 'searxng') {
+                return {
+                  ...base,
+                  engine: base.searxngUrl ? ('custom' as const) : ('bing' as const),
+                  customUrl: base.customUrl || (base.searxngUrl ? `${base.searxngUrl.replace(/\/+$/, '')}/search` : ''),
+                };
+              }
+              if (rawEngine !== 'bing' && rawEngine !== 'duckduckgo' && rawEngine !== 'custom') {
+                return { ...base, engine: 'bing' as const };
+              }
+              return base;
+            })(),
             privacy: {
               ...DEFAULT_SETTINGS.privacy,
               ...((persisted.settings && persisted.settings.privacy) || {}),
             },
+            shortcuts: mergeShortcutSettings(persisted.settings?.shortcuts),
           },
         };
       },

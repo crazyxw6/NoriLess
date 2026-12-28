@@ -351,6 +351,21 @@ export function redactText(
     (m) => shieldValue(m),
   );
 
+  // Shield Markdown image/video URLs & direct HTTPS/HTTP media URLs so UUIDs/timestamps
+  // inside generated media URLs are never redacted or corrupted (prevents broken images).
+  text = text.replace(
+    /(!\[[^\]]*\]\()(https?:\/\/[^\s)]+)(\))/gi,
+    (_full, open: string, url: string, close: string) => `${open}${shieldValue(url)}${close}`,
+  );
+  text = text.replace(
+    /(\[[^\]]*\]\()(https?:\/\/[^\s)]+\.(?:png|jpe?g|gif|webp|mp4|webm|mov)(?:\?[^\s)]*)?)(\))/gi,
+    (_full, open: string, url: string, close: string) => `${open}${shieldValue(url)}${close}`,
+  );
+  text = text.replace(
+    /https?:\/\/[^\s<>"')\]`]+\.(?:png|jpe?g|gif|webp|mp4|webm|mov)(?:\?[^\s<>"')\]`]*)?/gi,
+    (m) => shieldValue(m),
+  );
+
   const assignToken = (
     category: string,
     original: string,

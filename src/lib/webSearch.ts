@@ -29,18 +29,12 @@ export const WEB_SEARCH_ENGINES: Array<{
     desc: '隐私友好的免 Key 网页搜索（海外网络更稳）',
   },
   {
-    id: 'tavily',
-    name: 'Tavily',
-    badge: '需 Key',
+    id: 'custom',
+    name: '自定义搜索',
+    badge: 'API',
     needsKey: true,
-    desc: '专为 AI 对话优化的高质量搜索接口',
-  },
-  {
-    id: 'searxng',
-    name: 'SearXNG',
-    badge: '自托管',
     needsUrl: true,
-    desc: '连接你自己部署的 SearXNG 实例（JSON API）',
+    desc: '支持 Keenable、Tavily、SearXNG 等 JSON 搜索接口',
   },
 ];
 
@@ -217,72 +211,98 @@ export async function performWebSearch(
       if (!res.ok) throw new Error(`DuckDuckGo 搜索返回 HTTP ${res.status}`);
       const html = await res.text();
       results = parseDuckDuckGoHtml(html, maxResults);
-    } else if (engine === 'tavily') {
-      const apiKey = (searchSettings.tavilyApiKey || '').trim();
-      if (!apiKey) {
-        throw new Error('请先在「设置 → 网络代理 → 联网搜索」中填写 Tavily API Key。');
+    } else if (engine === 'custom') {
+      const rawCustomUrl = (searchSettings.customUrl || '').trim().replace(/\/+$/, '');
+      if (!rawCustomUrl || !/^https?:\/\//i.test(rawCustomUrl)) {
+        throw new Error('请先在「设置 → 网络代理 → 联网搜索」填写有效的自定义搜索接口地址（http:// 或 https://）。');
       }
-      const res = await smartFetch(
-        'https://api.tavily.com/search',
+      // Friendly auto-path if user pastes bare origin like https://api.keenable.ai
+      let endpoint = rawCustomUrl;
+      try {
+        const parsed = new URL(rawCustomUrl);
+        if (parsed.hostname.toLowerCase().includes('keenable.ai') && parsed.pathname === '/') {
+          endpoint = `${rawCustomUrl}/v1/search`;
+        }
+      } catch {
+        // keep rawCustomUrl
+      }
+
+      const apiKey = (searchSettings.customApiKey || '').trim();
+      const authMode = searchSettings.customAuthHeader || 'bearer';
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      };
+      if (apiKey) {
+        if (authMode === 'x-api-key') {
+          headers['X-API-Key'] = apiKey;
+        } else {
+          headers.Authorization = `Bearer ${apiKey}`;
+        }
+      } else if (endpoint.toLowerCase().includes('keenable.ai')) {
+        headers['X-Keenable-Title'] = 'NoriLess';
+      }
+
+      let res = await smartFetch(
+        endpoint,
         {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
+          headers,
           body: JSON.stringify({
-            api_key: apiKey,
             query,
             max_results: maxResults,
-            search_depth: 'basic',
           }),
           signal: controller.signal,
         },
         requestOptions,
       );
-      if (!res.ok) throw new Error(`Tavily 搜索返回 HTTP ${res.status}`);
-      const json = (await res.json()) as {
-        results?: Array<{ title?: string; url?: string; content?: string }>;
-      };
-      results = (json.results ?? [])
-        .map((r) => {
-          const safeUrl = r.url ? safeHttpUrl(r.url) : null;
-          if (!safeUrl || !r.title) return null;
-          return {
-            title: r.title.trim(),
-            url: safeUrl,
-            snippet: (r.content || '').replace(/\s+/g, ' ').trim().slice(0, 260),
-            domain: getDomain(safeUrl),
-          };
-        })
-        .filter((x): x is WebSearchResultItem => Boolean(x))
-        .slice(0, maxResults);
-    } else if (engine === 'searxng') {
-      const base = (searchSettings.searxngUrl || '').trim().replace(/\/+$/, '');
-      if (!base || !/^https?:\/\//i.test(base)) {
-        throw new Error('请先填写有效的 SearXNG 实例地址（以 http:// 或 https:// 开头）。');
+
+      // Gracefully fall back to GET ?q=...&format=json for GET-only endpoints (e.g. SearXNG)
+      if (res.status === 405 || res.status === 404) {
+        const getSep = endpoint.includes('?') ? '&' : '?';
+        const getUrl = `${endpoint}${getSep}q=${encodeURIComponent(query)}&format=json`;
+        const getHeaders: Record<string, string> = { Accept: 'application/json' };
+        if (apiKey) {
+          if (authMode === 'x-api-key') getHeaders['X-API-Key'] = apiKey;
+          else getHeaders.Authorization = `Bearer ${apiKey}`;
+        }
+        res = await smartFetch(
+          getUrl,
+          { method: 'GET', headers: getHeaders, signal: controller.signal },
+          requestOptions,
+        );
       }
-      const url = `${base}/search?q=${encodeURIComponent(query)}&format=json`;
-      const res = await smartFetch(
-        url,
-        {
-          method: 'GET',
-          headers: { Accept: 'application/json' },
-          signal: controller.signal,
-        },
-        requestOptions,
-      );
-      if (!res.ok) throw new Error(`SearXNG 返回 HTTP ${res.status}`);
-      const json = (await res.json()) as {
-        results?: Array<{ title?: string; url?: string; content?: string }>;
+
+      if (!res.ok) {
+        const errBody = await res.text().catch(() => '');
+        const hint = errBody.trim() ? `：${errBody.trim().slice(0, 160)}` : '';
+        throw new Error(`自定义搜索返回 HTTP ${res.status}${hint}`);
+      }
+
+      type GenericSearchItem = {
+        title?: string;
+        url?: string;
+        link?: string;
+        snippet?: string;
+        content?: string;
+        description?: string;
+        summary?: string;
       };
-      results = (json.results ?? [])
+      const json = (await res.json()) as {
+        results?: GenericSearchItem[];
+        data?: GenericSearchItem[];
+        organic?: GenericSearchItem[];
+      };
+      const rawList = json.results ?? json.data ?? json.organic ?? [];
+      results = rawList
         .map((r) => {
-          const safeUrl = r.url ? safeHttpUrl(r.url) : null;
+          const safeUrl = safeHttpUrl(r.url || r.link || '');
           if (!safeUrl || !r.title) return null;
+          const desc = r.snippet || r.content || r.description || r.summary || '';
           return {
             title: r.title.trim(),
             url: safeUrl,
-            snippet: (r.content || '').replace(/\s+/g, ' ').trim().slice(0, 260),
+            snippet: desc.replace(/\s+/g, ' ').trim().slice(0, 260),
             domain: getDomain(safeUrl),
           };
         })
@@ -296,7 +316,7 @@ export async function performWebSearch(
       durationMs: Date.now() - startedAt,
       results,
       redactedQuery: redactedQuery || undefined,
-      error: results.length === 0 ? '未检索到可用结果（可尝试换用 DuckDuckGo / Tavily 或开启代理）' : undefined,
+      error: results.length === 0 ? '未检索到可用结果（可尝试切换免 Key 引擎、检查自定义搜索配置或开启代理）' : undefined,
     };
   } catch (err) {
     const msg =

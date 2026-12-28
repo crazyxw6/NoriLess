@@ -20,6 +20,7 @@ import { useI18n } from '../lib/i18n';
 import { Tooltip } from './Tooltip';
 import { confirmDialog } from './ConfirmDialog';
 import { safeFilename } from '../lib/export';
+import { openExternalUrl } from '../lib/openExternal';
 
 interface MarkdownRendererProps {
   content: string;
@@ -468,7 +469,11 @@ function ChatImage({ src, alt }: { src: string; alt: string }) {
             href={src}
             target="_blank"
             rel="noopener noreferrer nofollow"
-            className="inline-flex items-center gap-1 underline"
+            onClick={(e) => {
+              e.preventDefault();
+              void openExternalUrl(src);
+            }}
+            className="inline-flex cursor-pointer items-center gap-1 underline"
             style={{ color: 'var(--accent)' }}
           >
             <span>打开原图</span>
@@ -497,8 +502,12 @@ function ChatImage({ src, alt }: { src: string; alt: string }) {
               href={src}
               target="_blank"
               rel="noopener noreferrer nofollow"
-              onClick={(e) => e.stopPropagation()}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-black/60 text-white backdrop-blur-sm transition hover:bg-black/80"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                void openExternalUrl(src);
+              }}
+              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-black/60 text-white backdrop-blur-sm transition hover:bg-black/80"
               title="在新窗口打开原图"
             >
               <ExternalLink className="h-3.5 w-3.5" />
@@ -604,25 +613,53 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
             // Auto-render inline playable video card for direct HTTPS/HTTP video links
             if (/^https?:\/\/.+\.(mp4|webm|mov)(\?.*)?$/i.test(rawHref)) {
               return (
-                <span className="my-2 block max-w-full overflow-hidden rounded-xl border" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)' }}>
+                <span
+                  className="my-2 block max-w-full overflow-hidden rounded-2xl border"
+                  style={{
+                    borderColor: 'var(--border-subtle)',
+                    backgroundColor: 'var(--bg-elevated)',
+                  }}
+                >
                   <video
                     src={rawHref}
                     controls
                     preload="metadata"
-                    className="block max-h-[420px] w-full bg-black"
+                    className="block max-h-[420px] w-full"
+                    style={{ backgroundColor: 'var(--bg-surface)' }}
                   />
-                  <span className="flex items-center justify-between gap-2 px-3 py-1.5 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                    <span className="truncate">{children}</span>
-                    <a
-                      href={rawHref}
-                      target="_blank"
-                      rel="noopener noreferrer nofollow"
-                      className="inline-flex shrink-0 items-center gap-1 underline"
-                      style={{ color: 'var(--accent)' }}
-                    >
-                      <span>打开 / 下载视频</span>
-                      <ExternalLink className="h-3 w-3" />
-                    </a>
+                  <span
+                    className="flex items-center justify-between gap-2 border-t px-3 py-1.5 text-[11px]"
+                    style={{
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    <span className="truncate opacity-80">{children}</span>
+                    <span className="flex shrink-0 items-center gap-1">
+                      <a
+                        href={rawHref}
+                        download
+                        className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] transition hover:bg-[var(--bg-hover)]"
+                        style={{ color: 'var(--text-secondary)', textDecoration: 'none' }}
+                      >
+                        <Download className="h-3 w-3" />
+                        <span>下载</span>
+                      </a>
+                      <a
+                        href={rawHref}
+                        target="_blank"
+                        rel="noopener noreferrer nofollow"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          void openExternalUrl(rawHref);
+                        }}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 text-[11px] transition hover:bg-[var(--bg-hover)]"
+                        style={{ color: 'var(--accent)', textDecoration: 'none' }}
+                      >
+                        <span>打开</span>
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    </span>
                   </span>
                 </span>
               );
@@ -632,6 +669,14 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
                 href={rawHref}
                 target="_blank"
                 rel="noopener noreferrer nofollow"
+                onClick={
+                  /^https?:\/\//i.test(rawHref)
+                    ? (e) => {
+                        e.preventDefault();
+                        void openExternalUrl(rawHref);
+                      }
+                    : undefined
+                }
               >
                 {children}
               </a>

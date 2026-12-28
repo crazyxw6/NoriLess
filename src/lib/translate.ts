@@ -1,5 +1,6 @@
 import { streamChatCompletion } from './api';
 import { DEFAULT_SETTINGS } from './defaults';
+import { detectMediaModelKind } from './mediaGen';
 import { useChatStore } from '../store/useChatStore';
 
 export interface TranslateLangOption {
@@ -48,24 +49,28 @@ export async function translateMessageText(
   const state = useChatStore.getState();
   const { settings, providers } = state;
 
-  // Prefer active enabled provider/model; fallback to first enabled provider with a chat model
+  // Prefer active enabled non-media chat model; fallback to first enabled chat model
   const activeConv = state.conversations.find((c) => c.id === state.activeConversationId);
   const preferredPid = activeConv?.providerId || settings.activeProviderId;
   const preferredModel = activeConv?.model || settings.activeModel;
 
-  let provider = providers.find((p) => p.id === preferredPid && p.enabled && p.models.length > 0);
-  let model =
-    provider && provider.models.includes(preferredModel)
-      ? preferredModel
-      : provider?.models[0] || '';
+  const isChatModel = (m: string) => detectMediaModelKind(m) === null;
 
-  if (!provider) {
-    provider = providers.find((p) => p.enabled && p.models.length > 0);
-    model = provider?.models[0] || '';
+  let provider = providers.find(
+    (p) => p.id === preferredPid && p.enabled && p.models.some(isChatModel),
+  );
+  let model =
+    provider && isChatModel(preferredModel) && provider.models.includes(preferredModel)
+      ? preferredModel
+      : provider?.models.find(isChatModel) || '';
+
+  if (!provider || !model) {
+    provider = providers.find((p) => p.enabled && p.models.some(isChatModel));
+    model = provider?.models.find(isChatModel) || '';
   }
 
   if (!provider || !model) {
-    throw new Error('请先在「设置 → 服务商与模型」启用至少一个可用模型后再使用翻译。');
+    throw new Error('请先在「设置 → 服务商与模型」启用至少一个可用于文本对话的模型后再使用翻译。');
   }
 
   const fromName = getTranslatePromptName(fromCode);

@@ -49,6 +49,31 @@ mod win_dwm {
         fn DwmExtendFrameIntoClientArea(hwnd: isize, p_mar_inset: *const Margins) -> i32;
     }
 
+    #[link(name = "shell32")]
+    extern "system" {
+        fn ShellExecuteW(
+            hwnd: isize,
+            lp_operation: *const u16,
+            lp_file: *const u16,
+            lp_parameters: *const u16,
+            lp_directory: *const u16,
+            n_show_cmd: i32,
+        ) -> isize;
+    }
+
+    pub fn open_url_in_browser(url: &str) -> Result<(), String> {
+        use std::os::windows::ffi::OsStrExt;
+        let op: Vec<u16> = std::ffi::OsStr::new("open").encode_wide().chain(std::iter::once(0)).collect();
+        let target: Vec<u16> = std::ffi::OsStr::new(url).encode_wide().chain(std::iter::once(0)).collect();
+        let res = unsafe {
+            ShellExecuteW(0, op.as_ptr(), target.as_ptr(), std::ptr::null(), std::ptr::null(), 1)
+        };
+        if res <= 32 {
+            return Err(format!("无法调用系统浏览器打开链接（错误码 {}）", res));
+        }
+        Ok(())
+    }
+
     const DWMWA_NCRENDERING_POLICY: u32 = 2;
     const DWMNCRP_ENABLED: i32 = 2;
     const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
@@ -651,6 +676,38 @@ async fn proxy_stream_abort(
         handle.abort();
     }
     Ok(())
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control()) {
+        return Err("无效的链接地址".to_string());
+    }
+    let parsed = Url::parse(trimmed).map_err(|_| "无效的链接地址".to_string())?;
+    if parsed.scheme() != "https" && parsed.scheme() != "http" {
+        return Err("出于安全考虑，仅支持打开 http:// 或 https:// 链接".to_string());
+    }
+    #[cfg(windows)]
+    {
+        return win_dwm::open_url_in_browser(parsed.as_str());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(parsed.as_str())
+            .spawn()
+            .map_err(|e| format!("无法打开链接: {}", e))?;
+        return Ok(());
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(parsed.as_str())
+            .spawn()
+            .map_err(|e| format!("无法打开链接: {}", e))?;
+        return Ok(());
+    }
 }
 
 #[tauri::command]
@@ -1278,6 +1335,7 @@ pub fn run() {
             proxy_test,
             proxy_stream_start,
             proxy_stream_abort,
+            open_external_url,
             set_window_theme,
             tray_hide_menu,
             tray_show_main,
