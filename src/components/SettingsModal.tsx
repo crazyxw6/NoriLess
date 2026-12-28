@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  BarChart3,
   Bot,
   Brain,
   Check,
@@ -50,6 +51,7 @@ import {
 import { createRedactionContext, redactText } from '../lib/privacy';
 import { Select } from './Select';
 import { ModelIcon } from './ModelIcon';
+import { UsageTab } from './UsageTab';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { confirmDialog } from './ConfirmDialog';
 import { LANGUAGE_OPTIONS, useI18n } from '../lib/i18n';
@@ -116,6 +118,7 @@ export function SettingsModal() {
     { id: 'appearance', label: t.tabAppearance, icon: Palette },
     { id: 'proxy', label: t.tabProxy, icon: Globe },
     { id: 'privacy', label: t.tabPrivacy, icon: ShieldCheck },
+    { id: 'usage', label: t.tabUsage, icon: BarChart3 },
     { id: 'shortcuts', label: t.tabShortcuts, icon: Keyboard },
     { id: 'general', label: t.tabGeneral, icon: Sliders },
     { id: 'about', label: t.tabAbout, icon: Info },
@@ -144,9 +147,6 @@ export function SettingsModal() {
         >
           <div className="flex items-center gap-2.5">
             <h2 className="text-base font-semibold">{t.settingsTitle}</h2>
-            <span className="hidden text-xs sm:inline" style={{ color: 'var(--text-muted)' }}>
-              {t.settingsLocalNote}
-            </span>
           </div>
           <button
             type="button"
@@ -198,6 +198,7 @@ export function SettingsModal() {
             {settingsTab === 'appearance' && <AppearanceTab />}
             {settingsTab === 'proxy' && <ProxyTab />}
             {settingsTab === 'privacy' && <PrivacyTab />}
+            {settingsTab === 'usage' && <UsageTab />}
             {settingsTab === 'shortcuts' && <ShortcutsTab />}
             {settingsTab === 'general' && <GeneralTab />}
             {settingsTab === 'about' && <AboutTab />}
@@ -2347,32 +2348,14 @@ function ProxyTab() {
             {webSearch.engine === 'custom' && (
               <div className="space-y-3 border-t pt-3" style={{ borderColor: 'var(--border-subtle)' }}>
                 <div>
-                  <div className="mb-1 flex items-center justify-between gap-2">
-                    <label className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                      搜索接口地址
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateWebSearch({
-                          customUrl: 'https://api.keenable.ai/v1/search',
-                          customAuthHeader: 'bearer',
-                        })
-                      }
-                      className="cursor-pointer rounded-md border px-1.5 py-0.5 text-[10px] transition hover:bg-[var(--bg-hover)]"
-                      style={{
-                        borderColor: 'var(--border-strong)',
-                        color: 'var(--accent)',
-                      }}
-                    >
-                      填入 Keenable 示例
-                    </button>
-                  </div>
+                  <label className="mb-1 block text-xs" style={{ color: 'var(--text-secondary)' }}>
+                    搜索接口地址
+                  </label>
                   <input
                     type="text"
                     value={webSearch.customUrl ?? ''}
                     onChange={(e) => updateWebSearch({ customUrl: e.target.value })}
-                    placeholder="https://api.keenable.ai/v1/search"
+                    placeholder="https://api.example.com/v1/search"
                     className="w-full rounded-xl border px-3 py-2 font-mono text-xs outline-none"
                     style={{
                       backgroundColor: 'var(--bg-app)',
@@ -2381,7 +2364,7 @@ function ProxyTab() {
                     }}
                   />
                   <p className="mt-1 text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
-                    支持 Keenable、Tavily、SearXNG 等兼容 JSON 搜索 API（优先 POST，404/405 自动回退 GET）。
+                    兼容标准 JSON 搜索 API（优先 POST，404/405 自动回退 GET）。
                   </p>
                 </div>
 
@@ -2394,7 +2377,7 @@ function ProxyTab() {
                       type={showTavilyKey ? 'text' : 'password'}
                       value={webSearch.customApiKey ?? ''}
                       onChange={(e) => updateWebSearch({ customApiKey: e.target.value })}
-                      placeholder="填入你的搜索服务 API Key（留空可用于公开/自托管接口）"
+                      placeholder="填入你的搜索服务 API Key（留空可用于免 Key 接口）"
                       className="w-full rounded-xl border py-2 pr-9 pl-3 font-mono text-xs outline-none"
                       style={{
                         backgroundColor: 'var(--bg-app)',
@@ -2427,8 +2410,8 @@ function ProxyTab() {
                     value={webSearch.customAuthHeader ?? 'bearer'}
                     onChange={(customAuthHeader) => updateWebSearch({ customAuthHeader })}
                     options={[
-                      { value: 'bearer', label: 'Authorization: Bearer（推荐，Keenable 兼容）' },
-                      { value: 'x-api-key', label: 'X-API-Key 请求头' },
+                      { value: 'bearer', label: 'Authorization: Bearer' },
+                      { value: 'x-api-key', label: 'X-API-Key' },
                     ]}
                   />
                 </div>

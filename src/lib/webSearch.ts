@@ -34,7 +34,7 @@ export const WEB_SEARCH_ENGINES: Array<{
     badge: 'API',
     needsKey: true,
     needsUrl: true,
-    desc: '支持 Keenable、Tavily、SearXNG 等 JSON 搜索接口',
+    desc: '接入自定义 JSON 搜索 API',
   },
 ];
 

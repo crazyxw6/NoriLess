@@ -597,6 +597,7 @@ export type SettingsTab =
   | 'appearance'
   | 'proxy'
   | 'privacy'
+  | 'usage'
   | 'shortcuts'
   | 'general'
   | 'about';

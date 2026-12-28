@@ -96,8 +96,8 @@
 
 ### Windows 10 / 11（64 位）桌面版（推荐 — 什么都不用装，下载即用）
 前往 [GitHub Releases](https://github.com/crazyxw6/NoriLess/releases/latest) 下载：
-- **`NoriLess_0.2.10_x64-portable.zip`**（**~5.8 MB**）— 免安装便携包，解压后双击 `NoriLess.exe` 直接运行
-- **`NoriLess_0.2.10_x64-setup.exe`**（**~4.5 MB**）— 轻量安装包（想要桌面快捷方式，或使用较老/精简版 Win10 担心缺 WebView2 时推荐选这个）
+- **`NoriLess_0.2.11_x64-portable.zip`**（**~5.8 MB**）— 免安装便携包，解压后双击 `NoriLess.exe` 直接运行
+- **`NoriLess_0.2.11_x64-setup.exe`**（**~4.5 MB**）— 轻量安装包（想要桌面快捷方式，或使用较老/精简版 Win10 担心缺 WebView2 时推荐选这个）
 
 > **首次打开小提示：**
 > - **Windows 10 与 Windows 11（64 位）通用**；Win11 系统原生自带 WebView2，开箱即用。
