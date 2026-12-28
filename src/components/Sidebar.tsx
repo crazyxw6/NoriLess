@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { useChatStore } from '../store/useChatStore';
 import { useI18n } from '../lib/i18n';
+import { confirmDialog } from './ConfirmDialog';
 import { isImeComposing } from '../lib/ime';
 
 interface SidebarProps {
@@ -300,7 +301,22 @@ export function Sidebar({
                           </button>
                           <button
                             type="button"
-                            onClick={() => deleteConversation(conv.id)}
+                            onClick={() => {
+                              if (conv.messages.length === 0) {
+                                deleteConversation(conv.id);
+                                return;
+                              }
+                              void (async () => {
+                                const ok = await confirmDialog({
+                                  title: t.delete,
+                                  message: `确定删除对话「${conv.title || t.newChat}」（共 ${conv.messages.length} 条消息）吗？删除后无法恢复。`,
+                                  confirmText: t.delete,
+                                  cancelText: t.cancel,
+                                  danger: true,
+                                });
+                                if (ok) deleteConversation(conv.id);
+                              })();
+                            }}
                             className="cursor-pointer rounded p-1 transition hover:bg-red-500/10 hover:text-red-500"
                             style={{ color: 'var(--text-muted)' }}
                             title={t.delete}

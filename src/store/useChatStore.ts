@@ -19,6 +19,7 @@ import {
   getModelDisplayName,
 } from '../lib/defaults';
 import { streamChatCompletion } from '../lib/api';
+import { formatSearchContextForPrompt, performWebSearch } from '../lib/webSearch';
 import { playCompletionSound } from '../lib/sound';
 import {
   decryptSecret,
@@ -179,6 +180,25 @@ function transformStoredJsonForEncryption(raw: string): {
       }
     }
 
+    const rawTavilyKey = nextSettings?.webSearch?.tavilyApiKey ?? '';
+    if (rawTavilyKey && !isEncryptedSecret(rawTavilyKey)) {
+      const cachedTavily = getCachedCiphertext(rawTavilyKey);
+      if (cachedTavily && cachedTavily !== rawTavilyKey) {
+        changed = true;
+        nextSettings = {
+          ...nextSettings!,
+          webSearch: { ...nextSettings!.webSearch!, tavilyApiKey: cachedTavily },
+        };
+      } else {
+        needsAsyncEncrypt = true;
+        changed = true;
+        nextSettings = {
+          ...nextSettings!,
+          webSearch: { ...nextSettings!.webSearch!, tavilyApiKey: '' },
+        };
+      }
+    }
+
     if (!changed) return { json: raw, needsAsyncEncrypt, imagesToPersist };
     return {
       json: JSON.stringify({
@@ -307,6 +327,10 @@ async function encryptAllProvidersInPlace(): Promise<void> {
     const rawProxy = memState.settings.proxyUrl ?? '';
     const encProxy = hasProxyCredentials(rawProxy) ? await encryptSecret(rawProxy) : rawProxy;
 
+    const rawTavily = memState.settings.webSearch?.tavilyApiKey ?? '';
+    const encTavily =
+      rawTavily && !isEncryptedSecret(rawTavily) ? await encryptSecret(rawTavily) : rawTavily;
+
     const latestRaw = window.localStorage.getItem(STORAGE_KEY);
     if (!latestRaw) return;
     const latestParsed = JSON.parse(latestRaw) as {
@@ -349,6 +373,19 @@ async function encryptAllProvidersInPlace(): Promise<void> {
     ) {
       changed = true;
       finalSettings = { ...finalSettings, proxyUrl: encProxy };
+    }
+
+    if (
+      finalSettings?.webSearch &&
+      encTavily &&
+      isEncryptedSecret(encTavily) &&
+      finalSettings.webSearch.tavilyApiKey !== encTavily
+    ) {
+      changed = true;
+      finalSettings = {
+        ...finalSettings,
+        webSearch: { ...finalSettings.webSearch, tavilyApiKey: encTavily },
+      };
     }
 
     if (changed) {
@@ -446,6 +483,9 @@ async function hydrateDecryptedApiKeys(): Promise<void> {
     const storedProxy = state.settings.proxyUrl ?? '';
     const hasEncryptedProxy = Boolean(storedProxy && isEncryptedSecret(storedProxy));
     const hasPlaintextProxy = hasProxyCredentials(storedProxy);
+    const storedTavily = state.settings.webSearch?.tavilyApiKey ?? '';
+    const hasEncryptedTavily = Boolean(storedTavily && isEncryptedSecret(storedTavily));
+    const hasPlaintextTavily = Boolean(storedTavily && !isEncryptedSecret(storedTavily));
 
     let nextProviders = state.providers;
     let nextSettings = state.settings;
@@ -477,12 +517,21 @@ async function hydrateDecryptedApiKeys(): Promise<void> {
       shouldPatch = true;
     }
 
+    if (hasEncryptedTavily && active && nextSettings.webSearch) {
+      const plainTavily = await decryptSecret(storedTavily);
+      nextSettings = {
+        ...nextSettings,
+        webSearch: { ...nextSettings.webSearch, tavilyApiKey: plainTavily },
+      };
+      shouldPatch = true;
+    }
+
     useChatStore.setState({
       ...(shouldPatch ? { providers: nextProviders, settings: nextSettings } : {}),
       vaultActive: active,
     });
 
-    if ((hasPlaintextKey || hasPlaintextTerms || hasPlaintextProxy) && active) {
+    if ((hasPlaintextKey || hasPlaintextTerms || hasPlaintextProxy || hasPlaintextTavily) && active) {
       await encryptAllProvidersInPlace();
     }
   } catch {
@@ -695,6 +744,34 @@ export const useChatStore = create<ChatState>()(
           const lastUserMsg = [...historyBeforeAssistant].reverse().find((m) => m.role === 'user');
           const logEntryId = createId();
           const logTimestamp = Date.now();
+          const requestOpts = {
+            useLocalProxy: settings.useLocalProxy,
+            proxy: {
+              mode: settings.proxyMode ?? 'system',
+              url: settings.proxyUrl ?? '',
+              bypass: settings.proxyBypass ?? 'localhost,127.0.0.1,::1',
+            },
+            privacy: settings.privacy ?? DEFAULT_SETTINGS.privacy,
+            reasoningEffort: settings.reasoningEffort ?? 'auto',
+          };
+
+          // Optional privacy-safe Web Search (runs BEFORE streaming the LLM reply)
+          let extraSystemPrompt: string | undefined;
+          const webSearchCfg = settings.webSearch ?? DEFAULT_SETTINGS.webSearch;
+          if (webSearchCfg?.enabled && lastUserMsg?.content?.trim()) {
+            const searchMeta = await performWebSearch(
+              lastUserMsg.content,
+              webSearchCfg,
+              requestOpts,
+              settings.privacy ?? DEFAULT_SETTINGS.privacy,
+              controller.signal,
+            );
+            patchAssistantMsg({ webSearch: searchMeta });
+            if (searchMeta.results.length > 0) {
+              extraSystemPrompt = formatSearchContextForPrompt(searchMeta);
+            }
+          }
+
           const result = await streamChatCompletion(
             provider,
             model,
@@ -702,14 +779,8 @@ export const useChatStore = create<ChatState>()(
             historyBeforeAssistant,
             settings.maxContextMessages,
             {
-              useLocalProxy: settings.useLocalProxy,
-              proxy: {
-                mode: settings.proxyMode ?? 'system',
-                url: settings.proxyUrl ?? '',
-                bypass: settings.proxyBypass ?? 'localhost,127.0.0.1,::1',
-              },
-              privacy: settings.privacy ?? DEFAULT_SETTINGS.privacy,
-              reasoningEffort: settings.reasoningEffort ?? 'auto',
+              ...requestOpts,
+              extraSystemPrompt,
             },
             {
               signal: controller.signal,
@@ -786,6 +857,7 @@ export const useChatStore = create<ChatState>()(
             redactedCount: result.aiReplyRedactedCount > 0 ? result.aiReplyRedactedCount : undefined,
             durationMs: Date.now() - startedAt,
             reasoningDurationMs: finalThinkingMs,
+            usage: result.usage,
           });
 
           // Play gentle completion chime only when reply finishes naturally (not aborted/errored)

@@ -7,15 +7,19 @@ import {
   ChevronRight,
   Copy,
   Download,
+  ExternalLink,
   FileArchive,
   FileText,
   GitBranch,
+  Globe,
   Pencil,
   RotateCcw,
   ShieldCheck,
   Sparkles,
   Trash2,
   X,
+  Zap,
+  Clock,
 } from 'lucide-react';
 import type { ChatMessage, ModelOption } from '../types';
 import { MarkdownRenderer } from './MarkdownRenderer';
@@ -24,6 +28,7 @@ import { useI18n } from '../lib/i18n';
 import { Tooltip } from './Tooltip';
 import { isImeComposing } from '../lib/ime';
 import { safeFilename } from '../lib/export';
+import { formatExactTokens } from '../lib/contextWindow';
 
 interface MessageItemProps {
   conversationId: string;
@@ -71,6 +76,7 @@ export const MessageItem = memo(function MessageItem({
   const [reasoningExpandedFull, setReasoningExpandedFull] = useState(false);
   const [liveThinkingSec, setLiveThinkingSec] = useState('0.0');
   const [reasoningCopied, setReasoningCopied] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [previewImg, setPreviewImg] = useState<string | null>(null);
   const { t, lang } = useI18n();
   const isEn = lang === 'en';
@@ -544,6 +550,103 @@ export const MessageItem = memo(function MessageItem({
           </div>
         )}
 
+        {/* Collapsible Web Search results card */}
+        {message.webSearch && (
+          <div
+            className="overflow-hidden rounded-xl border"
+            style={{
+              backgroundColor: 'var(--bg-elevated)',
+              borderColor: 'var(--border-subtle)',
+            }}
+          >
+            <div
+              role="button"
+              tabIndex={0}
+              onClick={() => setSearchOpen((v) => !v)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setSearchOpen((v) => !v);
+                }
+              }}
+              className="flex cursor-pointer items-center justify-between gap-2 px-3 py-2 text-xs transition hover:bg-[var(--bg-hover)]"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <Globe className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+                <span className="truncate font-medium">
+                  联网搜索：{message.webSearch.query}
+                </span>
+                {message.webSearch.redactedQuery && (
+                  <span
+                    className="shrink-0 rounded-full px-1.5 py-0.5 text-[9.5px]"
+                    style={{
+                      backgroundColor: 'var(--accent-soft)',
+                      color: 'var(--accent)',
+                    }}
+                    title="发送给搜索引擎前已自动脱敏敏感词"
+                  >
+                    已脱敏
+                  </span>
+                )}
+              </div>
+              <div className="flex shrink-0 items-center gap-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                {message.webSearch.durationMs > 0 && (
+                  <span>{(message.webSearch.durationMs / 1000).toFixed(1)}s</span>
+                )}
+                <span>
+                  {message.webSearch.results.length > 0
+                    ? `${message.webSearch.results.length} 条结果`
+                    : '无结果'}
+                </span>
+                {searchOpen ? (
+                  <ChevronDown className="h-3.5 w-3.5 opacity-60" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5 opacity-60" />
+                )}
+              </div>
+            </div>
+
+            {searchOpen && (
+              <div className="space-y-1.5 border-t px-3 py-2.5" style={{ borderColor: 'var(--border-subtle)' }}>
+                {message.webSearch.error && (
+                  <div className="text-[11px] text-amber-600 dark:text-amber-300">
+                    {message.webSearch.error}
+                  </div>
+                )}
+                {message.webSearch.results.map((item, idx) => (
+                  <a
+                    key={`${item.url}-${idx}`}
+                    href={/^https?:\/\//i.test(item.url) ? item.url : '#'}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center justify-between gap-3 rounded-lg border px-2.5 py-1.5 text-xs transition hover:bg-[var(--bg-hover)]"
+                    style={{
+                      backgroundColor: 'var(--bg-app)',
+                      borderColor: 'var(--border-subtle)',
+                    }}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-medium" style={{ color: 'var(--text-primary)' }}>
+                        {item.title}
+                      </div>
+                      {item.snippet && (
+                        <div className="mt-0.5 line-clamp-1 text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                          {item.snippet}
+                        </div>
+                      )}
+                    </div>
+                    <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                      <span>{item.domain}</span>
+                      <ExternalLink className="h-2.5 w-2.5" />
+                    </span>
+                  </a>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Reply body */}
         {message.content ? (
           <div className="min-w-0">
@@ -592,6 +695,42 @@ export const MessageItem = memo(function MessageItem({
                 </button>
               </div>
             </div>
+          </div>
+        )}
+
+        {/* Subtle token usage & speed metrics bar (RikkaHub-style) */}
+        {!isStreaming && showMessageMeta && (message.usage || (message.durationMs && message.durationMs >= 200)) && (
+          <div
+            className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 font-mono text-[11px]"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            {message.usage?.promptTokens !== undefined && (
+              <span title="输入 Tokens">
+                ↑ {formatExactTokens(message.usage.promptTokens)} tokens
+                {message.usage.cachedTokens && message.usage.cachedTokens > 0
+                  ? ` (${formatExactTokens(message.usage.cachedTokens)} cached)`
+                  : ''}
+              </span>
+            )}
+            {message.usage?.completionTokens !== undefined && (
+              <span title="输出 Tokens">
+                ↓ {formatExactTokens(message.usage.completionTokens)} tokens
+              </span>
+            )}
+            {message.usage?.completionTokens !== undefined &&
+              message.durationMs !== undefined &&
+              message.durationMs >= 250 && (
+                <span className="inline-flex items-center gap-1" title="平均输出速度">
+                  <Zap className="h-3 w-3 opacity-75" />
+                  {(message.usage.completionTokens / (message.durationMs / 1000)).toFixed(1)} tok/s
+                </span>
+              )}
+            {message.durationMs !== undefined && message.durationMs >= 200 && (
+              <span className="inline-flex items-center gap-1" title="总耗时">
+                <Clock className="h-3 w-3 opacity-75" />
+                {(message.durationMs / 1000).toFixed(1)}s
+              </span>
+            )}
           </div>
         )}
 

@@ -51,6 +51,8 @@ import { MarkdownRenderer } from './MarkdownRenderer';
 import { confirmDialog } from './ConfirmDialog';
 import { LANGUAGE_OPTIONS, useI18n } from '../lib/i18n';
 import { isImeComposing } from '../lib/ime';
+import { performWebSearch, WEB_SEARCH_ENGINES } from '../lib/webSearch';
+import type { WebSearchEngine } from '../types';
 import {
   checkGithubUpdate,
   fetchLocalProxyStatus,
@@ -213,8 +215,6 @@ function ProvidersTab() {
   const [headersOpen, setHeadersOpen] = useState(false);
   const [headersDraft, setHeadersDraft] = useState('');
   const [headersErr, setHeadersErr] = useState<string | null>(null);
-
-  const vaultActive = useChatStore((s) => s.vaultActive);
 
   // Model edit/rename & capability state
   const [editingModelId, setEditingModelId] = useState<string | null>(null);
@@ -600,13 +600,24 @@ function ProvidersTab() {
               />
               <span>{t.enable}</span>
             </label>
-            {selected.isCustom && (
+            {providers.length > 1 && (
               <button
                 type="button"
                 onClick={() => {
-                  const fallback = providers.find((p) => p.id !== selected.id);
-                  deleteProvider(selected.id);
-                  if (fallback) setSelectedId(fallback.id);
+                  void (async () => {
+                    const keyNote = selected.apiKey?.trim() ? '（含已保存的 API Key）' : '';
+                    const ok = await confirmDialog({
+                      title: '删除服务商',
+                      message: `确定删除「${selected.name}」吗？\n删除后将移除其接口配置、${selected.models.length} 个模型${keyNote}，且无法撤销。`,
+                      confirmText: '确认删除',
+                      cancelText: t.cancel,
+                      danger: true,
+                    });
+                    if (!ok) return;
+                    const fallback = providers.find((p) => p.id !== selected.id);
+                    deleteProvider(selected.id);
+                    if (fallback) setSelectedId(fallback.id);
+                  })();
                 }}
                 className="cursor-pointer rounded-lg p-1.5 text-red-500 transition hover:bg-red-500/10"
                 title="删除服务商"
@@ -658,19 +669,6 @@ function ProvidersTab() {
             <label className="font-medium" style={{ color: 'var(--text-muted)' }}>
               {t.apiKeyLabel}
             </label>
-            {vaultActive && (
-              <span
-                className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px]"
-                style={{
-                  backgroundColor: 'var(--accent-soft)',
-                  color: 'var(--accent)',
-                }}
-                title="使用浏览器 WebCrypto AES-GCM 256 本地加密存储，localStorage 中不保存明文密钥"
-              >
-                <ShieldCheck className="h-3 w-3" />
-                <span>已本地加密存储</span>
-              </span>
-            )}
           </div>
           <div className="flex items-center gap-2">
             <input
@@ -1622,9 +1620,19 @@ function AssistantsTab() {
               <button
                 type="button"
                 onClick={() => {
-                  const fallback = assistants.find((a) => a.id !== selected.id);
-                  deleteAssistant(selected.id);
-                  if (fallback) setSelectedId(fallback.id);
+                  void (async () => {
+                    const ok = await confirmDialog({
+                      title: '删除助手预设',
+                      message: `确定删除助手「${selected.name}」吗？删除后其提示词将无法恢复。`,
+                      confirmText: '确认删除',
+                      cancelText: t.cancel,
+                      danger: true,
+                    });
+                    if (!ok) return;
+                    const fallback = assistants.find((a) => a.id !== selected.id);
+                    deleteAssistant(selected.id);
+                    if (fallback) setSelectedId(fallback.id);
+                  })();
                 }}
                 className="cursor-pointer rounded-lg p-1.5 text-red-500 transition hover:bg-red-500/10"
                 title="删除助手"
@@ -1975,6 +1983,23 @@ function ProxyTab() {
   const [proxyStatus, setProxyStatus] = useState<LocalProxyStatus | null>(null);
   const [testingProxy, setTestingProxy] = useState(false);
   const [proxyTestMsg, setProxyTestMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [subTab, setSubTab] = useState<'proxy' | 'search'>('proxy');
+  const [testingSearch, setTestingSearch] = useState(false);
+  const [searchTestMsg, setSearchTestMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [showTavilyKey, setShowTavilyKey] = useState(false);
+  const webSearch = {
+    ...(DEFAULT_SETTINGS.webSearch ?? {
+      enabled: false,
+      engine: 'bing' as WebSearchEngine,
+      maxResults: 6,
+      tavilyApiKey: '',
+      searxngUrl: '',
+    }),
+    ...(settings.webSearch ?? {}),
+  };
+  const updateWebSearch = (patch: Partial<typeof webSearch>) => {
+    updateSettings({ webSearch: { ...webSearch, ...patch } });
+  };
   const [showProxyPwd, setShowProxyPwd] = useState(false);
   const [proxyFields, setProxyFields] = useState<ProxyFields>(() =>
     parseProxyUrl(settings.proxyUrl ?? ''),
@@ -2036,8 +2061,221 @@ function ProxyTab() {
     }
   };
 
+  const handleTestSearch = async () => {
+    setTestingSearch(true);
+    setSearchTestMsg(null);
+    const meta = await performWebSearch(
+      'OpenAI latest news',
+      webSearch,
+      {
+        useLocalProxy: settings.useLocalProxy,
+        proxy: {
+          mode: settings.proxyMode ?? 'system',
+          url: settings.proxyUrl ?? '',
+          bypass: settings.proxyBypass ?? 'localhost,127.0.0.1,::1',
+        },
+      },
+      settings.privacy,
+    );
+    setTestingSearch(false);
+    if (meta.results.length > 0) {
+      setSearchTestMsg({
+        type: 'ok',
+        text: `搜索正常（${meta.engine}，耗时 ${(meta.durationMs / 1000).toFixed(1)}s，获取 ${meta.results.length} 条结果）`,
+      });
+    } else {
+      setSearchTestMsg({
+        type: 'err',
+        text: meta.error || '未获取到搜索结果',
+      });
+    }
+  };
+
   return (
     <div className="max-w-xl space-y-5">
+      {/* Sub-tab switcher: Proxy vs Web Search */}
+      <div
+        className="inline-flex rounded-xl border p-1"
+        style={{
+          backgroundColor: 'var(--bg-elevated)',
+          borderColor: 'var(--border-subtle)',
+        }}
+      >
+        {(
+          [
+            { id: 'proxy', label: '网络代理' },
+            { id: 'search', label: '联网搜索' },
+          ] as const
+        ).map((item) => {
+          const active = subTab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setSubTab(item.id)}
+              className="cursor-pointer rounded-lg px-3.5 py-1.5 text-xs font-medium transition"
+              style={{
+                backgroundColor: active ? 'var(--bg-surface)' : 'transparent',
+                color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+                boxShadow: active ? '0 1px 2px rgba(0,0,0,0.08)' : 'none',
+              }}
+            >
+              {item.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {subTab === 'search' ? (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h3
+              className="text-xs font-semibold uppercase tracking-wide"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              搜索引擎设置
+            </h3>
+            <button
+              type="button"
+              onClick={() => void handleTestSearch()}
+              disabled={testingSearch}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition hover:bg-[var(--bg-hover)] disabled:opacity-50"
+              style={{ borderColor: 'var(--border-strong)' }}
+            >
+              {testingSearch ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Search className="h-3.5 w-3.5" />
+              )}
+              <span>测试搜索</span>
+            </button>
+          </div>
+
+          <label
+            className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border p-3.5"
+            style={{ borderColor: 'var(--border-subtle)' }}
+          >
+            <div>
+              <div className="text-xs font-medium">启用联网搜索</div>
+              <div className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                开启后，发消息前会先检索网页参考资料并自动脱敏搜索词；也可以在输入框下方随时开关。
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={webSearch.enabled}
+              onChange={(e) => updateWebSearch({ enabled: e.target.checked })}
+              className="h-4 w-4 shrink-0 accent-[var(--accent)]"
+            />
+          </label>
+
+          <div className="space-y-3 rounded-2xl border p-4" style={{ borderColor: 'var(--border-subtle)' }}>
+            <div>
+              <label className="mb-1 block text-xs" style={{ color: 'var(--text-secondary)' }}>
+                搜索引擎
+              </label>
+              <Select<WebSearchEngine>
+                ariaLabel="搜索引擎"
+                value={webSearch.engine}
+                onChange={(engine) => {
+                  updateWebSearch({ engine });
+                  setSearchTestMsg(null);
+                }}
+                options={WEB_SEARCH_ENGINES.map((e) => ({
+                  value: e.id,
+                  label: `${e.name}（${e.badge}）`,
+                  description: e.desc,
+                }))}
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs" style={{ color: 'var(--text-secondary)' }}>
+                每次返回结果数量
+              </label>
+              <Select<string>
+                ariaLabel="每次返回结果数量"
+                value={String(webSearch.maxResults)}
+                onChange={(v) => updateWebSearch({ maxResults: Number(v) })}
+                options={[
+                  { value: '3', label: '3 条（精简省 Token）' },
+                  { value: '5', label: '5 条' },
+                  { value: '6', label: '6 条（推荐）' },
+                  { value: '8', label: '8 条' },
+                  { value: '10', label: '10 条（更全面）' },
+                ]}
+              />
+            </div>
+
+            {webSearch.engine === 'tavily' && (
+              <div>
+                <label className="mb-1 block text-xs" style={{ color: 'var(--text-secondary)' }}>
+                  Tavily API Key
+                </label>
+                <div className="relative">
+                  <input
+                    type={showTavilyKey ? 'text' : 'password'}
+                    value={webSearch.tavilyApiKey}
+                    onChange={(e) => updateWebSearch({ tavilyApiKey: e.target.value })}
+                    placeholder="tvly-..."
+                    className="w-full rounded-xl border py-2 pr-9 pl-3 font-mono text-xs outline-none"
+                    style={{
+                      backgroundColor: 'var(--bg-app)',
+                      borderColor: 'var(--border-strong)',
+                      color: 'var(--text-primary)',
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowTavilyKey((v) => !v)}
+                    className="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer rounded-md p-1 transition hover:bg-[var(--bg-hover)]"
+                    style={{ color: 'var(--text-muted)' }}
+                    aria-label={showTavilyKey ? '隐藏 Key' : '显示 Key'}
+                  >
+                    {showTavilyKey ? (
+                      <EyeOff className="h-3.5 w-3.5" />
+                    ) : (
+                      <Eye className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {webSearch.engine === 'searxng' && (
+              <div>
+                <label className="mb-1 block text-xs" style={{ color: 'var(--text-secondary)' }}>
+                  SearXNG 实例地址
+                </label>
+                <input
+                  type="text"
+                  value={webSearch.searxngUrl}
+                  onChange={(e) => updateWebSearch({ searxngUrl: e.target.value })}
+                  placeholder="https://searx.example.com"
+                  className="w-full rounded-xl border px-3 py-2 font-mono text-xs outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-app)',
+                    borderColor: 'var(--border-strong)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+              </div>
+            )}
+
+            {searchTestMsg && (
+              <div
+                className={`rounded-xl px-3 py-2 text-[11px] ${
+                  searchTestMsg.type === 'ok'
+                    ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-300'
+                    : 'bg-red-500/10 text-red-600 dark:text-red-300'
+                }`}
+              >
+                {searchTestMsg.text}
+              </div>
+            )}
+          </div>
+        </section>
+      ) : (
       <section className="space-y-3">
         <div className="flex items-center justify-between">
           <h3
@@ -2326,6 +2564,7 @@ function ProxyTab() {
           )}
         </div>
       </section>
+      )}
     </div>
   );
 }

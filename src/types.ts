@@ -28,6 +28,39 @@ export type SoundStyle =
 
 export type ProxyMode = 'system' | 'custom' | 'none';
 
+export type WebSearchEngine = 'bing' | 'duckduckgo' | 'tavily' | 'searxng';
+
+export interface WebSearchSettings {
+  enabled: boolean;
+  engine: WebSearchEngine;
+  maxResults: number;
+  tavilyApiKey: string;
+  searxngUrl: string;
+}
+
+export interface WebSearchResultItem {
+  title: string;
+  url: string;
+  snippet: string;
+  domain: string;
+}
+
+export interface WebSearchMeta {
+  query: string;
+  engine: WebSearchEngine;
+  durationMs: number;
+  results: WebSearchResultItem[];
+  error?: string;
+  redactedQuery?: boolean;
+}
+
+export interface TokenUsage {
+  promptTokens?: number;
+  completionTokens?: number;
+  cachedTokens?: number;
+  totalTokens?: number;
+}
+
 export interface ProxySettings {
   mode: ProxyMode;
   url: string;
@@ -148,6 +181,8 @@ export interface ChatMessage {
   providerName?: string;
   createdAt: number;
   durationMs?: number;
+  usage?: TokenUsage;
+  webSearch?: WebSearchMeta;
   error?: string;
 }
 
@@ -183,6 +218,7 @@ export interface AppSettings {
   proxyMode: ProxyMode;
   proxyUrl: string;
   proxyBypass: string;
+  webSearch?: WebSearchSettings;
   privacy: PrivacySettings;
   autoTitle: boolean;
   maxContextMessages: number; // 0 means unlimited

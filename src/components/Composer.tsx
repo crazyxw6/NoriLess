@@ -11,24 +11,35 @@ import {
   AlertTriangle,
   ArrowUp,
   Bot,
+  Check,
+  ChevronDown,
   FileArchive,
   FileText,
   FolderOpen,
   Gauge,
+  Globe,
   Image as ImageIcon,
+  MessageSquarePlus,
   Plus,
+  Settings,
   ShieldCheck,
   ShieldOff,
   Square,
   X,
 } from 'lucide-react';
-import type { MessageAttachment, ReasoningEffort } from '../types';
+import type { MessageAttachment, ReasoningEffort, WebSearchEngine } from '../types';
 import { createId, DEFAULT_SETTINGS, REASONING_LEVELS } from '../lib/defaults';
 import { useChatStore } from '../store/useChatStore';
 import { Select } from './Select';
 import { useI18n } from '../lib/i18n';
 import { isImeComposing } from '../lib/ime';
 import { putImage } from '../lib/imageStore';
+import {
+  estimateTokensFromText,
+  formatCompactTokens,
+  guessContextLimit,
+} from '../lib/contextWindow';
+import { WEB_SEARCH_ENGINES } from '../lib/webSearch';
 
 const TEXT_EXTENSIONS =
   /\.(txt|md|markdown|json|csv|tsv|log|js|jsx|ts|tsx|mjs|cjs|py|go|rs|java|c|cpp|h|hpp|cs|rb|php|sh|bat|ps1|sql|html|htm|css|scss|xml|svg|yaml|yml|toml|ini|env|conf|vue|svelte|astro|proto|graphql)$/i;
@@ -191,6 +202,8 @@ export function Composer() {
   const [dragging, setDragging] = useState(false);
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [reasoningOpen, setReasoningOpen] = useState(false);
+  const [searchMenuOpen, setSearchMenuOpen] = useState(false);
+  const [ctxMenuOpen, setCtxMenuOpen] = useState(false);
   const [confirmDisablePrivacy, setConfirmDisablePrivacy] = useState(false);
   const [uploadNotice, setUploadNotice] = useState<string | null>(null);
   const [longPasteCandidate, setLongPasteCandidate] = useState<string | null>(null);
@@ -204,6 +217,8 @@ export function Composer() {
   const folderInputRef = useRef<HTMLInputElement>(null);
   const attachMenuRef = useRef<HTMLDivElement>(null);
   const reasoningMenuRef = useRef<HTMLDivElement>(null);
+  const searchMenuRef = useRef<HTMLDivElement>(null);
+  const ctxMenuRef = useRef<HTMLDivElement>(null);
 
   const settings = useChatStore((s) => s.settings);
   const providers = useChatStore((s) => s.providers);
@@ -230,6 +245,8 @@ export function Composer() {
   const stopStreaming = useChatStore((s) => s.stopStreaming);
   const selectAssistant = useChatStore((s) => s.selectAssistant);
   const updateSettings = useChatStore((s) => s.updateSettings);
+  const setSettingsOpen = useChatStore((s) => s.setSettingsOpen);
+  const createConversation = useChatStore((s) => s.createConversation);
 
   // Sync draft cleanly when switching conversations
   useEffect(() => {
@@ -243,6 +260,43 @@ export function Composer() {
   };
 
   const privacy = { ...DEFAULT_SETTINGS.privacy, ...(settings.privacy ?? {}) };
+  const webSearch = {
+    ...(DEFAULT_SETTINGS.webSearch ?? {
+      enabled: false,
+      engine: 'bing' as WebSearchEngine,
+      maxResults: 6,
+      tavilyApiKey: '',
+      searxngUrl: '',
+    }),
+    ...(settings.webSearch ?? {}),
+  };
+  const updateWebSearch = (patch: Partial<typeof webSearch>) => {
+    updateSettings({ webSearch: { ...webSearch, ...patch } });
+  };
+
+  // Context window usage calculation (exact API usage when available, else CJK-aware estimate)
+  const ctxLimit = guessContextLimit(currentModelId);
+  const lastUsageMsg = activeConv
+    ? [...activeConv.messages].reverse().find((m) => m.role === 'assistant' && m.usage)
+    : undefined;
+  const estHistoryTokens = (activeConv?.messages ?? []).reduce(
+    (sum, m) => sum + estimateTokensFromText(m.content) + estimateTokensFromText(m.reasoning || ''),
+    0,
+  );
+  const estDraftTokens = estimateTokensFromText(text);
+  const exactIn = lastUsageMsg?.usage?.promptTokens;
+  const exactOut = lastUsageMsg?.usage?.completionTokens;
+  const exactCached = lastUsageMsg?.usage?.cachedTokens ?? 0;
+  const hasExactUsage = exactIn !== undefined || exactOut !== undefined;
+  const totalCtxTokens = hasExactUsage
+    ? (exactIn ?? 0) + (exactOut ?? 0) + estDraftTokens
+    : estHistoryTokens + estDraftTokens;
+  const ctxPct = Math.min(100, Math.round((totalCtxTokens / ctxLimit) * 100));
+  const ctxColor =
+    ctxPct >= 90 ? '#ef4444' : ctxPct >= 70 ? '#f59e0b' : 'var(--accent)';
+  const ringR = 6.5;
+  const ringCirc = 2 * Math.PI * ringR;
+  const ringDash = ringCirc * (1 - Math.min(1, totalCtxTokens / ctxLimit));
   const effort: ReasoningEffort = settings.reasoningEffort ?? 'auto';
   const effortIndex = Math.max(
     0,
@@ -267,7 +321,7 @@ export function Composer() {
   }, [text]);
 
   useEffect(() => {
-    if (!attachMenuOpen && !reasoningOpen) return;
+    if (!attachMenuOpen && !reasoningOpen && !searchMenuOpen && !ctxMenuOpen) return;
     const onDocClick = (e: MouseEvent) => {
       if (attachMenuRef.current && !attachMenuRef.current.contains(e.target as Node)) {
         setAttachMenuOpen(false);
@@ -275,11 +329,19 @@ export function Composer() {
       if (reasoningMenuRef.current && !reasoningMenuRef.current.contains(e.target as Node)) {
         setReasoningOpen(false);
       }
+      if (searchMenuRef.current && !searchMenuRef.current.contains(e.target as Node)) {
+        setSearchMenuOpen(false);
+      }
+      if (ctxMenuRef.current && !ctxMenuRef.current.contains(e.target as Node)) {
+        setCtxMenuOpen(false);
+      }
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setAttachMenuOpen(false);
         setReasoningOpen(false);
+        setSearchMenuOpen(false);
+        setCtxMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', onDocClick);
@@ -288,7 +350,7 @@ export function Composer() {
       document.removeEventListener('mousedown', onDocClick);
       document.removeEventListener('keydown', onKey as unknown as EventListener);
     };
-  }, [attachMenuOpen, reasoningOpen]);
+  }, [attachMenuOpen, reasoningOpen, searchMenuOpen, ctxMenuOpen]);
 
   const showTempNotice = (msg: string) => {
     setUploadNotice(msg);
@@ -722,6 +784,98 @@ export function Composer() {
               )}
             </div>
 
+            {/* Web Search toggle + quick engine picker popover */}
+            <div ref={searchMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchMenuOpen((v) => !v);
+                  setAttachMenuOpen(false);
+                  setReasoningOpen(false);
+                  setCtxMenuOpen(false);
+                }}
+                className="inline-flex h-7 cursor-pointer items-center gap-0.5 rounded-lg px-1.5 transition hover:bg-[var(--bg-hover)]"
+                style={{
+                  color: webSearch.enabled ? 'var(--accent)' : 'var(--text-muted)',
+                  backgroundColor:
+                    webSearch.enabled || searchMenuOpen ? 'var(--accent-soft)' : 'transparent',
+                }}
+                title={
+                  webSearch.enabled
+                    ? `联网搜索已开启（${webSearch.engine}）`
+                    : '联网搜索已关闭'
+                }
+                aria-label="联网搜索开关"
+              >
+                <Globe className="h-3.5 w-3.5" />
+                <ChevronDown className="h-2.5 w-2.5 opacity-70" />
+              </button>
+
+              {searchMenuOpen && (
+                <div
+                  className="animate-modal-in absolute bottom-full left-0 z-40 mb-2 w-56 max-w-[calc(100vw-2rem)] rounded-2xl border p-2 shadow-xl"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-strong)',
+                  }}
+                >
+                  <label className="flex cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs font-medium hover:bg-[var(--bg-hover)]">
+                    <span className="inline-flex items-center gap-2">
+                      <Globe className="h-3.5 w-3.5" style={{ color: webSearch.enabled ? 'var(--accent)' : 'var(--text-secondary)' }} />
+                      <span>联网搜索</span>
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={webSearch.enabled}
+                      onChange={(e) => updateWebSearch({ enabled: e.target.checked })}
+                      className="h-3.5 w-3.5 accent-[var(--accent)]"
+                    />
+                  </label>
+
+                  <div className="my-1 border-t" style={{ borderColor: 'var(--border-subtle)' }} />
+
+                  <div className="space-y-0.5">
+                    {WEB_SEARCH_ENGINES.map((eng) => {
+                      const active = webSearch.engine === eng.id;
+                      return (
+                        <button
+                          key={eng.id}
+                          type="button"
+                          onClick={() => updateWebSearch({ engine: eng.id })}
+                          className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition hover:bg-[var(--bg-hover)]"
+                          style={{
+                            color: active ? 'var(--accent)' : 'var(--text-primary)',
+                            fontWeight: active ? 600 : 400,
+                          }}
+                        >
+                          <span className="truncate">
+                            {eng.name}{' '}
+                            <span className="text-[10px] opacity-65">{eng.badge}</span>
+                          </span>
+                          {active && <Check className="h-3.5 w-3.5 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="my-1 border-t" style={{ borderColor: 'var(--border-subtle)' }} />
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchMenuOpen(false);
+                      setSettingsOpen(true, 'proxy');
+                    }}
+                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] transition hover:bg-[var(--bg-hover)]"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    <Settings className="h-3.5 w-3.5 shrink-0" />
+                    <span>管理搜索引擎</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
             {/* Privacy Shield Toggle (asks confirmation before disabling!) */}
             <button
               type="button"
@@ -762,6 +916,121 @@ export function Composer() {
           </div>
 
           <div className="flex items-center gap-1.5">
+            {/* Context Window Circular Progress Ring Popover */}
+            <div ref={ctxMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setCtxMenuOpen((v) => !v);
+                  setReasoningOpen(false);
+                  setAttachMenuOpen(false);
+                  setSearchMenuOpen(false);
+                }}
+                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition hover:bg-[var(--bg-hover)]"
+                title={`上下文窗口占用约 ${ctxPct}%（${formatCompactTokens(totalCtxTokens)} / ${formatCompactTokens(ctxLimit)}）`}
+                aria-label="上下文窗口"
+              >
+                <svg className="h-4.5 w-4.5 -rotate-90" viewBox="0 0 18 18">
+                  <circle
+                    cx="9"
+                    cy="9"
+                    r={ringR}
+                    fill="none"
+                    stroke="var(--border-strong)"
+                    strokeWidth="2"
+                  />
+                  <circle
+                    cx="9"
+                    cy="9"
+                    r={ringR}
+                    fill="none"
+                    stroke={ctxColor}
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeDasharray={ringCirc}
+                    strokeDashoffset={ringDash}
+                    style={{ transition: 'stroke-dashoffset 220ms ease' }}
+                  />
+                </svg>
+              </button>
+
+              {ctxMenuOpen && (
+                <div
+                  className="animate-modal-in absolute right-0 bottom-full z-40 mb-2 w-60 max-w-[calc(100vw-2rem)] rounded-2xl border p-3.5 shadow-xl"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-strong)',
+                  }}
+                >
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium" style={{ color: 'var(--text-primary)' }}>
+                      上下文窗口
+                    </span>
+                    <span className="font-mono font-semibold" style={{ color: ctxColor }}>
+                      {ctxPct}%
+                    </span>
+                  </div>
+                  <div
+                    className="mt-2 h-1.5 w-full overflow-hidden rounded-full"
+                    style={{ backgroundColor: 'var(--bg-elevated)' }}
+                  >
+                    <div
+                      className="h-full rounded-full transition-all duration-200"
+                      style={{
+                        width: `${Math.max(ctxPct > 0 ? 3 : 0, ctxPct)}%`,
+                        backgroundColor: ctxColor,
+                      }}
+                    />
+                  </div>
+
+                  <div className="mt-3 space-y-1.5 text-[11.5px]">
+                    <div className="flex items-center justify-between">
+                      <span style={{ color: 'var(--text-muted)' }}>
+                        当前占用{hasExactUsage ? '' : '（估算）'}
+                      </span>
+                      <span className="font-mono" style={{ color: 'var(--text-primary)' }}>
+                        {formatCompactTokens(totalCtxTokens)} / {formatCompactTokens(ctxLimit)}
+                      </span>
+                    </div>
+                    {hasExactUsage && (
+                      <div className="flex items-center justify-between">
+                        <span style={{ color: 'var(--text-muted)' }}>输入 / 输出</span>
+                        <span className="font-mono" style={{ color: 'var(--text-secondary)' }}>
+                          {formatCompactTokens(exactIn ?? 0)} / {formatCompactTokens(exactOut ?? 0)}
+                        </span>
+                      </div>
+                    )}
+                    {exactCached > 0 && (
+                      <div className="flex items-center justify-between">
+                        <span style={{ color: 'var(--text-muted)' }}>缓存命中</span>
+                        <span className="font-mono" style={{ color: 'var(--accent)' }}>
+                          {formatCompactTokens(exactCached)}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {ctxPct >= 30 && (
+                    <>
+                      <div className="my-2.5 border-t" style={{ borderColor: 'var(--border-subtle)' }} />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCtxMenuOpen(false);
+                          createConversation();
+                        }}
+                        className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] transition hover:bg-[var(--bg-hover)]"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        <MessageSquarePlus className="h-3.5 w-3.5 shrink-0" />
+                        <span>新开对话以释放上下文</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+
             {/* Reasoning Effort Slider Popover */}
             <div ref={reasoningMenuRef} className="relative">
               <button

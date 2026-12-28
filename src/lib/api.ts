@@ -8,6 +8,7 @@ import type {
   RedactionDiffSegment,
   RedactionHitRecord,
   RedactionLogEntry,
+  TokenUsage,
 } from '../types';
 import { splitThinkTags } from './thinkParser';
 import {
@@ -32,6 +33,7 @@ export interface RequestOptions {
   proxy?: ProxySettings;
   privacy?: PrivacySettings;
   reasoningEffort?: ReasoningEffort;
+  extraSystemPrompt?: string;
 }
 
 export interface LocalProxyStatus {
@@ -289,7 +291,7 @@ export async function testProxyConnection(
   }
 }
 
-async function smartFetch(
+export async function smartFetch(
   url: string,
   init: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal },
   options: RequestOptions,
@@ -462,7 +464,7 @@ function isUnsupportedParamError(errMsg: string): string | null {
   if (!lower.includes('http 400') && !lower.includes('invalid') && !lower.includes('unknown') && !lower.includes('unsupported')) {
     return null;
   }
-  for (const param of ['reasoning_effort', 'thinking', 'top_p', 'temperature', 'max_tokens']) {
+  for (const param of ['stream_options', 'reasoning_effort', 'thinking', 'top_p', 'temperature', 'max_tokens']) {
     if (
       lower.includes(param) &&
       /(unsupported|unknown|unrecognized|not allowed|not supported|extra inputs|cannot be set|unexpected|forbidden|invalid parameter)/i.test(lower)
@@ -637,6 +639,7 @@ export async function streamChatCompletion(
   reasoning: string;
   redactedCount: number;
   aiReplyRedactedCount: number;
+  usage?: TokenUsage;
 }> {
   const rawMessages = sliceContextMessages(history, maxContextMessages);
   const privacyCtx: RedactionContext = createRedactionContext();
@@ -680,9 +683,12 @@ export async function streamChatCompletion(
 
   const rawSystemPrompt = assistant?.systemPrompt?.trim() || '';
   const prevSysHits = privacyCtx.totalOccurrences;
-  const systemPrompt = privacy?.enabled
+  const maskedSysPrompt = privacy?.enabled
     ? redactText(rawSystemPrompt, privacy, privacyCtx, 'system')
     : rawSystemPrompt;
+  const systemPrompt = options.extraSystemPrompt?.trim()
+    ? [maskedSysPrompt, options.extraSystemPrompt.trim()].filter(Boolean).join('\n\n')
+    : maskedSysPrompt;
   if (privacyCtx.totalOccurrences > prevSysHits) {
     segments.unshift({
       location: 'system',
@@ -770,7 +776,7 @@ export async function streamChatCompletion(
   const topP = assistant?.topP;
   const maxTokens = assistant?.maxTokens;
 
-  let result: { content: string; reasoning: string };
+  let result: { content: string; reasoning: string; usage?: TokenUsage };
   if (provider.protocol === 'anthropic') {
     result = await streamAnthropic(provider, model, systemPrompt, temperature, topP, maxTokens, messages, options, wrappedCallbacks);
   } else if (provider.protocol === 'gemini') {
@@ -832,6 +838,7 @@ export async function streamChatCompletion(
     reasoning: finalReasoning,
     redactedCount: privacyCtx.total,
     aiReplyRedactedCount,
+    usage: result.usage,
   };
 }
 
@@ -845,7 +852,7 @@ async function streamOpenAI(
   history: ChatMessage[],
   options: RequestOptions,
   callbacks: StreamCallbacks,
-): Promise<{ content: string; reasoning: string }> {
+): Promise<{ content: string; reasoning: string; usage?: TokenUsage }> {
   const apiMessages: Array<Record<string, unknown>> = [];
   if (systemPrompt) {
     apiMessages.push({ role: 'system', content: systemPrompt });
@@ -885,6 +892,7 @@ async function streamOpenAI(
     model,
     messages: apiMessages,
     stream: true,
+    stream_options: { include_usage: true },
   };
   if (typeof temperature === 'number' && !isReasoningModel) {
     bodyObj.temperature = temperature;
@@ -938,6 +946,7 @@ async function streamOpenAI(
 
   let rawContent = '';
   let explicitReasoning = '';
+  let usage: TokenUsage | undefined;
 
   for await (const evt of readSSEEvents(res, callbacks.signal)) {
     if (evt.data === '[DONE]') break;
@@ -949,6 +958,13 @@ async function streamOpenAI(
           reasoning?: string;
         };
       }>;
+      usage?: {
+        prompt_tokens?: number;
+        completion_tokens?: number;
+        total_tokens?: number;
+        prompt_tokens_details?: { cached_tokens?: number };
+        prompt_cache_hit_tokens?: number;
+      };
       error?: { message?: string };
     };
     try {
@@ -959,6 +975,18 @@ async function streamOpenAI(
 
     if (parsed.error?.message) {
       throw new Error(parsed.error.message);
+    }
+
+    if (parsed.usage) {
+      const cached =
+        parsed.usage.prompt_tokens_details?.cached_tokens ??
+        parsed.usage.prompt_cache_hit_tokens;
+      usage = {
+        promptTokens: parsed.usage.prompt_tokens,
+        completionTokens: parsed.usage.completion_tokens,
+        cachedTokens: typeof cached === 'number' && cached > 0 ? cached : undefined,
+        totalTokens: parsed.usage.total_tokens,
+      };
     }
 
     const delta = parsed.choices?.[0]?.delta;
@@ -992,7 +1020,7 @@ async function streamOpenAI(
   const finalSplit = splitThinkTags(rawContent);
   const finalReasoning = [explicitReasoning.trim(), finalSplit.reasoning].filter(Boolean).join('\n\n');
   callbacks.onDelta({ content: finalSplit.content, reasoning: finalReasoning, isThinking: false });
-  return { content: finalSplit.content, reasoning: finalReasoning };
+  return { content: finalSplit.content, reasoning: finalReasoning, usage };
 }
 
 async function streamAnthropic(
@@ -1005,7 +1033,7 @@ async function streamAnthropic(
   history: ChatMessage[],
   options: RequestOptions,
   callbacks: StreamCallbacks,
-): Promise<{ content: string; reasoning: string }> {
+): Promise<{ content: string; reasoning: string; usage?: TokenUsage }> {
   // Anthropic strictly requires alternating user/assistant turns, starting with user, no empty blocks
   const rawAnthropicMsgs: Array<{ role: 'user' | 'assistant'; content: Array<Record<string, unknown>> }> = [];
   for (const msg of history) {
@@ -1121,11 +1149,24 @@ async function streamAnthropic(
 
   let content = '';
   let reasoning = '';
+  let usage: TokenUsage | undefined;
 
   for await (const evt of readSSEEvents(res, callbacks.signal)) {
     let parsed: {
       type?: string;
       delta?: { type?: string; text?: string; thinking?: string };
+      message?: {
+        usage?: {
+          input_tokens?: number;
+          output_tokens?: number;
+          cache_read_input_tokens?: number;
+        };
+      };
+      usage?: {
+        input_tokens?: number;
+        output_tokens?: number;
+        cache_read_input_tokens?: number;
+      };
       error?: { message?: string };
     };
     try {
@@ -1136,6 +1177,35 @@ async function streamAnthropic(
 
     if (parsed.type === 'error' && parsed.error?.message) {
       throw new Error(parsed.error.message);
+    }
+
+    if (parsed.type === 'message_start' && parsed.message?.usage) {
+      const u = parsed.message.usage;
+      usage = {
+        promptTokens: u.input_tokens,
+        completionTokens: u.output_tokens,
+        cachedTokens:
+          typeof u.cache_read_input_tokens === 'number' && u.cache_read_input_tokens > 0
+            ? u.cache_read_input_tokens
+            : undefined,
+      };
+    } else if (parsed.type === 'message_delta' && parsed.usage) {
+      const u = parsed.usage;
+      const promptTokens = u.input_tokens ?? usage?.promptTokens;
+      const completionTokens = u.output_tokens ?? usage?.completionTokens;
+      const cachedTokens =
+        typeof u.cache_read_input_tokens === 'number' && u.cache_read_input_tokens > 0
+          ? u.cache_read_input_tokens
+          : usage?.cachedTokens;
+      usage = {
+        promptTokens,
+        completionTokens,
+        cachedTokens,
+        totalTokens:
+          promptTokens !== undefined || completionTokens !== undefined
+            ? (promptTokens ?? 0) + (completionTokens ?? 0)
+            : undefined,
+      };
     }
 
     if (parsed.type === 'content_block_delta' && parsed.delta) {
@@ -1153,7 +1223,7 @@ async function streamAnthropic(
   }
 
   callbacks.onDelta({ content, reasoning, isThinking: false });
-  return { content, reasoning };
+  return { content, reasoning, usage };
 }
 
 async function streamGemini(
@@ -1166,7 +1236,7 @@ async function streamGemini(
   history: ChatMessage[],
   options: RequestOptions,
   callbacks: StreamCallbacks,
-): Promise<{ content: string; reasoning: string }> {
+): Promise<{ content: string; reasoning: string; usage?: TokenUsage }> {
   // Gemini strictly expects non-empty parts and alternating user/model turns
   const contents: Array<{ role: 'user' | 'model'; parts: Array<Record<string, unknown>> }> = [];
   for (const msg of history) {
@@ -1249,6 +1319,7 @@ async function streamGemini(
 
   let content = '';
   let reasoning = '';
+  let usage: TokenUsage | undefined;
 
   for await (const evt of readSSEEvents(res, callbacks.signal)) {
     let parsed: {
@@ -1257,6 +1328,12 @@ async function streamGemini(
           parts?: Array<{ text?: string; thought?: boolean }>;
         };
       }>;
+      usageMetadata?: {
+        promptTokenCount?: number;
+        candidatesTokenCount?: number;
+        cachedContentTokenCount?: number;
+        totalTokenCount?: number;
+      };
       error?: { message?: string };
     };
     try {
@@ -1267,6 +1344,19 @@ async function streamGemini(
 
     if (parsed.error?.message) {
       throw new Error(parsed.error.message);
+    }
+
+    if (parsed.usageMetadata) {
+      const u = parsed.usageMetadata;
+      usage = {
+        promptTokens: u.promptTokenCount,
+        completionTokens: u.candidatesTokenCount,
+        cachedTokens:
+          typeof u.cachedContentTokenCount === 'number' && u.cachedContentTokenCount > 0
+            ? u.cachedContentTokenCount
+            : undefined,
+        totalTokens: u.totalTokenCount,
+      };
     }
 
     const parts = parsed.candidates?.[0]?.content?.parts;
@@ -1289,7 +1379,7 @@ async function streamGemini(
   }
 
   callbacks.onDelta({ content, reasoning, isThinking: false });
-  return { content, reasoning };
+  return { content, reasoning, usage };
 }
 
 async function readJsonSafely<T>(res: Response, url: string): Promise<T> {

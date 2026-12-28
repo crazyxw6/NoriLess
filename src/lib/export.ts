@@ -145,6 +145,9 @@ export function stripApiKeysFromBackup(backup: ExportBackup): ExportBackup {
       ? {
           ...backup.settings,
           proxyUrl: stripProxyCredentials(backup.settings.proxyUrl),
+          webSearch: backup.settings.webSearch
+            ? { ...backup.settings.webSearch, tavilyApiKey: '' }
+            : backup.settings.webSearch,
         }
       : backup.settings,
   };
