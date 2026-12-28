@@ -13,6 +13,7 @@ import { useChatStore } from '../store/useChatStore';
 import { DEFAULT_SETTINGS } from '../lib/defaults';
 import { getCategoryMeta } from '../lib/privacy';
 import { ModelIcon } from './ModelIcon';
+import { WindowControls } from './WindowControls';
 import { useI18n } from '../lib/i18n';
 import type { RedactionLogEntry } from '../types';
 
@@ -282,10 +283,11 @@ export function RedactionLogView() {
       <div className="flex h-full flex-col overflow-hidden">
         {/* Detail header */}
         <header
+          data-tauri-drag-region
           className="flex h-14 shrink-0 items-center justify-between gap-3 border-b px-4"
           style={{ borderColor: 'var(--border-subtle)' }}
         >
-          <div className="flex min-w-0 items-center gap-2 text-sm">
+          <div data-tauri-drag-region className="flex min-w-0 flex-1 items-center gap-2 text-sm">
             <button
               type="button"
               onClick={() => setSelectedEntryId(null)}
@@ -325,6 +327,7 @@ export function RedactionLogView() {
             >
               <ChevronDown className="h-4 w-4" />
             </button>
+            <WindowControls />
           </div>
         </header>
 
@@ -462,10 +465,11 @@ export function RedactionLogView() {
     <div className="flex h-full flex-col overflow-hidden">
       {/* Header */}
       <header
+        data-tauri-drag-region
         className="flex h-14 shrink-0 items-center justify-between gap-3 border-b px-4"
         style={{ borderColor: 'var(--border-subtle)' }}
       >
-        <div className="flex items-center gap-2 text-sm">
+        <div data-tauri-drag-region className="flex flex-1 items-center gap-2 text-sm">
           <button
             type="button"
             onClick={() => setActiveView('chat')}
@@ -479,20 +483,23 @@ export function RedactionLogView() {
           <span className="font-semibold">{isEn ? 'Redaction Log' : '脱敏记录'}</span>
         </div>
 
-        {redactionLogs.length > 0 && (
-          <button
-            type="button"
-            onClick={() => {
-              if (window.confirm(isEn ? 'Clear all redaction log records?' : '确定清空全部脱敏观测记录吗？')) {
-                clearRedactionLogs();
-              }
-            }}
-            className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs text-red-500 transition hover:bg-red-500/10"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            <span>{isEn ? 'Clear logs' : '清空记录'}</span>
-          </button>
-        )}
+        <div className="flex shrink-0 items-center gap-1">
+          {redactionLogs.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                if (window.confirm(isEn ? 'Clear all redaction log records?' : '确定清空全部脱敏观测记录吗？')) {
+                  clearRedactionLogs();
+                }
+              }}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs text-red-500 transition hover:bg-red-500/10"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>{isEn ? 'Clear logs' : '清空记录'}</span>
+            </button>
+          )}
+          <WindowControls />
+        </div>
       </header>
 
       {/* Scrollable dashboard */}

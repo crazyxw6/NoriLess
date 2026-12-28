@@ -20,6 +20,7 @@ import { MessageItem } from './components/MessageItem';
 import { Composer } from './components/Composer';
 import { SettingsModal } from './components/SettingsModal';
 import { RedactionLogView } from './components/RedactionLogView';
+import { WindowControls } from './components/WindowControls';
 import { ACCENT_PALETTES } from './lib/defaults';
 import {
   exportConversationMarkdown,
@@ -348,15 +349,16 @@ export default function App() {
           <RedactionLogView />
         ) : (
         <>
-        {/* Top bar */}
+        {/* Top bar (draggable in frameless desktop mode) */}
         <header
+          data-tauri-drag-region
           className="flex h-14 shrink-0 items-center justify-between gap-3 border-b px-3 sm:px-4"
           style={{
             backgroundColor: 'var(--bg-app)',
             borderColor: 'var(--border-subtle)',
           }}
         >
-          <div className="flex min-w-0 items-center gap-2">
+          <div data-tauri-drag-region className="flex min-w-0 flex-1 items-center gap-2">
             <button
               type="button"
               onClick={() => {
@@ -374,7 +376,7 @@ export default function App() {
             >
               <PanelLeftOpen className="h-4 w-4" />
             </button>
-            <h1 className="truncate text-sm font-medium">
+            <h1 data-tauri-drag-region className="truncate text-sm font-medium select-none">
               {activeConv?.title || t.newChat}
             </h1>
           </div>
@@ -422,6 +424,7 @@ export default function App() {
               </>
             )}
             <ModelSelector />
+            <WindowControls />
           </div>
         </header>
 

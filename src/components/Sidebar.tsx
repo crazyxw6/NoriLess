@@ -113,9 +113,12 @@ export function Sidebar({
           borderColor: 'var(--border-subtle)',
         }}
       >
-        {/* Brand header */}
-        <div className="flex h-14 shrink-0 items-center justify-between px-3.5">
-          <div className="flex items-center gap-2.5">
+        {/* Brand header (draggable in frameless desktop mode) */}
+        <div
+          data-tauri-drag-region
+          className="flex h-14 shrink-0 items-center justify-between px-3.5"
+        >
+          <div data-tauri-drag-region className="flex items-center gap-2.5 select-none">
             <img
               src="/noriless-logo.png"
               alt="NoriLess"

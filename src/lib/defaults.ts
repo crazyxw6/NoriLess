@@ -19,7 +19,7 @@ export const REASONING_LEVELS: Array<{
   { value: 'high', label: '深度', shortLabel: '深度', desc: '充分推理，适合难题、数学与代码' },
 ];
 
-export const APP_VERSION = '0.2.0';
+export const APP_VERSION = '0.2.1';
 
 export const ACCENT_PALETTES: Record<
   AccentColor,
