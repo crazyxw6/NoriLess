@@ -94,14 +94,12 @@ Inspect every masked item side-by-side (masked preview vs. actual outbound paylo
 
 ## ⚡ Quick Start
 
-### Prerequisites
-- [Node.js](https://nodejs.org/) 18+ (20/22 recommended)
+### Windows x64 Desktop App (Recommended — No Node.js Needed)
+Download the latest release from [GitHub Releases](https://github.com/crazyxw6/NoriLess/releases/latest):
+- **`NoriLess_0.2.0_x64-portable.zip`** (**5.45 MB**) — unzip and double-click `NoriLess.exe`
+- **`NoriLess_0.2.0_x64-setup.exe`** (**4.32 MB**) — lightweight Windows installer
 
-### Windows One-Click Launch
-1. Download or clone this repository
-2. Double-click **`启动 NoriLess.bat`** — dependencies install automatically on first run and your browser opens at `http://127.0.0.1:5173`
-
-### Command Line
+### Run from Source (Developers)
 ```bash
 git clone https://github.com/crazyxw6/NoriLess.git
 cd NoriLess
@@ -147,8 +145,9 @@ NoriLess was audited against historical vulnerabilities in desktop LLM clients:
 
 ## 🗺️ Roadmap
 
-- [ ] **Tauri Desktop App** (~6–10 MB Windows `.exe`) with OS Credential Manager integration
-- [ ] **GitHub Actions** automated release builds
+- [x] **Tauri Desktop App** (~5 MB Windows `.exe` / portable `.zip`, zero Node.js required)
+- [x] **GitHub Actions** automated Windows release builds
+- [ ] **OS Credential Manager** integration for desktop API key storage
 - [ ] **Optional custom timeouts** for very slow reasoning models
 
 ---

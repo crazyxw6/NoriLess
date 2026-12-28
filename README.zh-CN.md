@@ -94,14 +94,12 @@
 
 ## ⚡ 快速开始
 
-### 环境要求
-- 安装 [Node.js](https://nodejs.org/) 18 及以上版本（推荐 20 / 22）
+### Windows x64 桌面版（推荐 — 什么都不用装，下载即用）
+前往 [GitHub Releases](https://github.com/crazyxw6/NoriLess/releases/latest) 下载：
+- **`NoriLess_0.2.0_x64-portable.zip`**（**5.45 MB**）— 解压后双击 `NoriLess.exe` 直接运行
+- **`NoriLess_0.2.0_x64-setup.exe`**（**4.32 MB**）— 轻量 Windows 安装包
 
-### Windows 一键启动
-1. 下载或克隆本仓库源码
-2. 双击 **`启动 NoriLess.bat`**，首次会自动安装依赖并打开浏览器访问 `http://127.0.0.1:5173`
-
-### 命令行启动
+### 从源码运行（开发者）
 ```bash
 git clone https://github.com/crazyxw6/NoriLess.git
 cd NoriLess
@@ -147,8 +145,9 @@ npm run preview
 
 ## 🗺️ 后续计划
 
-- [ ] **Tauri 桌面版**（约 6–10 MB Windows `.exe`），接入系统凭据管理器
-- [ ] **GitHub Actions** 自动构建发布 Release
+- [x] **Tauri 桌面版**（约 5 MB Windows `.exe` / 便携 `.zip`，免 Node.js 下载即用）
+- [x] **GitHub Actions** 自动构建发布 Release
+- [ ] **系统凭据管理器**接入（桌面端更安全的密钥存储）
 - [ ] **自定义响应头 / 流式空闲超时**（适配超慢推理模型）
 
 ---
