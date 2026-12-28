@@ -1393,18 +1393,31 @@ export async function fetchProviderModels(
   throw lastError ?? new Error('获取模型列表失败。');
 }
 
-export async function checkGithubUpdate(
-  repo: string,
-  currentVersion: string,
-  options: RequestOptions,
-): Promise<{
+export interface GithubReleaseAsset {
+  name: string;
+  url: string;
+  size: number;
+}
+
+export interface GithubUpdateResult {
   status: 'up-to-date' | 'update-available' | 'error';
   latestVersion?: string;
   releaseUrl?: string;
   releaseNotes?: string;
   publishedAt?: string;
   message?: string;
-}> {
+  assets?: {
+    portable?: GithubReleaseAsset;
+    installer?: GithubReleaseAsset;
+    checksums?: GithubReleaseAsset;
+  };
+}
+
+export async function checkGithubUpdate(
+  repo: string,
+  currentVersion: string,
+  options: RequestOptions,
+): Promise<GithubUpdateResult> {
   const cleaned = repo
     .trim()
     .replace(/^https?:\/\/github\.com\//i, '')
@@ -1438,12 +1451,40 @@ export async function checkGithubUpdate(
       html_url?: string;
       body?: string;
       published_at?: string;
+      assets?: Array<{
+        name?: string;
+        browser_download_url?: string;
+        size?: number;
+      }>;
     }>(res, url);
 
     const latestRaw = (json.tag_name || '').trim();
     if (!latestRaw) {
       return { status: 'error', message: '未读取到最新版本号。' };
     }
+
+    const assetList = Array.isArray(json.assets) ? json.assets : [];
+    const pickAsset = (re: RegExp): GithubReleaseAsset | undefined => {
+      const hit = assetList.find(
+        (a) =>
+          typeof a?.name === 'string' &&
+          typeof a?.browser_download_url === 'string' &&
+          re.test(a.name) &&
+          /^https:\/\/github\.com\//i.test(a.browser_download_url),
+      );
+      if (!hit || !hit.name || !hit.browser_download_url) return undefined;
+      return {
+        name: hit.name,
+        url: hit.browser_download_url,
+        size: typeof hit.size === 'number' ? hit.size : 0,
+      };
+    };
+
+    const assets = {
+      portable: pickAsset(/x64-portable\.zip$/i),
+      installer: pickAsset(/x64-setup\.exe$/i),
+      checksums: pickAsset(/^SHA256SUMS\.txt$/i),
+    };
 
     const cmp = compareSemver(latestRaw, currentVersion);
     if (cmp > 0) {
@@ -1453,12 +1494,14 @@ export async function checkGithubUpdate(
         releaseUrl: json.html_url,
         releaseNotes: json.body || '',
         publishedAt: json.published_at,
+        assets,
       };
     }
     return {
       status: 'up-to-date',
       latestVersion: latestRaw,
       releaseUrl: json.html_url,
+      assets,
     };
   } catch (err) {
     return { status: 'error', message: err instanceof Error ? err.message : String(err) };

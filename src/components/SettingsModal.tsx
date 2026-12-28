@@ -41,6 +41,7 @@ import { ACCENT_PALETTES, APP_VERSION, DEFAULT_SETTINGS, getModelDisplayName } f
 import { createRedactionContext, redactText } from '../lib/privacy';
 import { Select } from './Select';
 import { ModelIcon } from './ModelIcon';
+import { MarkdownRenderer } from './MarkdownRenderer';
 import { LANGUAGE_OPTIONS, useI18n } from '../lib/i18n';
 import { isImeComposing } from '../lib/ime';
 import {
@@ -48,8 +49,10 @@ import {
   fetchLocalProxyStatus,
   fetchProviderModels,
   isLocalProxyAvailable,
+  isTauriRuntime,
   testProviderConnection,
   testProxyConnection,
+  type GithubUpdateResult,
   type LocalProxyStatus,
 } from '../lib/api';
 import { exportFullBackup, parseBackupFile } from '../lib/export';
@@ -2455,20 +2458,72 @@ function GeneralTab() {
   );
 }
 
+function formatBytesMB(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
 function AboutTab() {
   const { t } = useI18n();
   const settings = useChatStore((s) => s.settings);
   const updateSettings = useChatStore((s) => s.updateSettings);
 
   const [checking, setChecking] = useState(false);
-  const [result, setResult] = useState<{
-    status: 'up-to-date' | 'update-available' | 'error';
-    latestVersion?: string;
-    releaseUrl?: string;
-    releaseNotes?: string;
-    publishedAt?: string;
-    message?: string;
+  const [result, setResult] = useState<GithubUpdateResult | null>(null);
+  const [installMode, setInstallMode] = useState<'nsis' | 'portable' | null>(null);
+  const [updating, setUpdating] = useState(false);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const [progress, setProgress] = useState<{
+    phase: string;
+    downloaded: number;
+    total: number;
+    message: string;
   } | null>(null);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let active = true;
+    void (async () => {
+      try {
+        const { invoke } = await import('@tauri-apps/api/core');
+        const info = await invoke<{ isTauri: boolean; mode: 'nsis' | 'portable' }>(
+          'update_get_install_info',
+        );
+        if (active && info?.mode) setInstallMode(info.mode);
+      } catch {
+        // older desktop build without update command
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    void (async () => {
+      try {
+        const { listen } = await import('@tauri-apps/api/event');
+        const un = await listen<{
+          phase: string;
+          downloaded: number;
+          total: number;
+          message: string;
+        }>('noriless-update-progress', (event) => {
+          if (active && event.payload) setProgress(event.payload);
+        });
+        if (active) unlisten = un;
+        else un();
+      } catch {
+        // ignore outside Tauri
+      }
+    })();
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, []);
 
   const handleCheckUpdate = async () => {
     if (!settings.githubRepo?.trim()) {
@@ -2480,6 +2535,8 @@ function AboutTab() {
     }
     setChecking(true);
     setResult(null);
+    setUpdateError(null);
+    setProgress(null);
     const res = await checkGithubUpdate(settings.githubRepo, APP_VERSION, {
       useLocalProxy: settings.useLocalProxy,
       proxy: {
@@ -2491,6 +2548,52 @@ function AboutTab() {
     setChecking(false);
     setResult(res);
   };
+
+  const targetAsset =
+    result?.status === 'update-available' && installMode
+      ? installMode === 'nsis'
+        ? result.assets?.installer
+        : result.assets?.portable
+      : undefined;
+  const checksumsAsset =
+    result?.status === 'update-available' ? result.assets?.checksums : undefined;
+  const canAutoUpdate = Boolean(
+    isTauriRuntime() && installMode && targetAsset && checksumsAsset,
+  );
+
+  const handleAutoUpdate = async () => {
+    if (!targetAsset || !checksumsAsset || !installMode) return;
+    setUpdating(true);
+    setUpdateError(null);
+    setProgress({ phase: 'downloading', downloaded: 0, total: targetAsset.size, message: '准备下载更新...' });
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      await invoke('update_download_and_install', {
+        assetUrl: targetAsset.url,
+        assetName: targetAsset.name,
+        checksumsUrl: checksumsAsset.url,
+        mode: installMode,
+        proxy: {
+          mode: settings.proxyMode ?? 'system',
+          url: settings.proxyUrl ?? '',
+          bypass: settings.proxyBypass ?? 'localhost,127.0.0.1,::1',
+        },
+      });
+    } catch (err) {
+      setUpdating(false);
+      setProgress(null);
+      setUpdateError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const progressPct =
+    progress && progress.total > 0
+      ? Math.min(100, Math.round((progress.downloaded / progress.total) * 100))
+      : progress?.phase === 'verifying' ||
+          progress?.phase === 'extracting' ||
+          progress?.phase === 'installing'
+        ? 100
+        : 0;
 
   return (
     <div className="max-w-xl space-y-5">
@@ -2508,7 +2611,7 @@ function AboutTab() {
           className="h-[72px] w-[72px] rounded-[22%] object-cover shadow-md"
         />
         <h3 className="mt-3 text-lg font-semibold tracking-tight">NoriLess</h3>
-        <div className="mt-1 flex items-center gap-2 text-xs" style={{ color: 'var(--text-muted)' }}>
+        <div className="mt-1 flex flex-wrap items-center justify-center gap-2 text-xs" style={{ color: 'var(--text-muted)' }}>
           <span
             className="rounded-full px-2 py-0.5 font-mono text-[11px]"
             style={{
@@ -2518,6 +2621,17 @@ function AboutTab() {
           >
             v{APP_VERSION}
           </span>
+          {installMode && (
+            <span
+              className="rounded-full border px-2 py-0.5 text-[10px]"
+              style={{
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              {installMode === 'nsis' ? '安装版' : '便携版'}
+            </span>
+          )}
           <span>{t.appSlogan.replace(/[。.]$/, '')}</span>
         </div>
         <p className="mt-3 max-w-sm text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
@@ -2541,7 +2655,8 @@ function AboutTab() {
                 value={settings.githubRepo ?? ''}
                 onChange={(e) => updateSettings({ githubRepo: e.target.value })}
                 placeholder="例如：你的用户名/NoriLess"
-                className="flex-1 rounded-xl border px-3 py-2 font-mono text-xs outline-none"
+                disabled={updating}
+                className="flex-1 rounded-xl border px-3 py-2 font-mono text-xs outline-none disabled:opacity-60"
                 style={{
                   backgroundColor: 'var(--bg-app)',
                   borderColor: 'var(--border-strong)',
@@ -2551,7 +2666,7 @@ function AboutTab() {
               <button
                 type="button"
                 onClick={() => void handleCheckUpdate()}
-                disabled={checking}
+                disabled={checking || updating}
                 className="inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-medium text-white transition hover:opacity-90 disabled:opacity-50"
                 style={{ backgroundColor: 'var(--accent)' }}
               >
@@ -2567,16 +2682,31 @@ function AboutTab() {
 
           {result && (
             <div
-              className={`space-y-2 rounded-xl px-3.5 py-2.5 text-xs ${
+              className={`space-y-3 rounded-xl px-3.5 py-3 text-xs ${
                 result.status === 'error'
                   ? 'bg-red-500/10 text-red-600 dark:text-red-300'
                   : result.status === 'update-available'
-                    ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                    ? 'border'
                     : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-300'
               }`}
+              style={
+                result.status === 'update-available'
+                  ? {
+                      backgroundColor: 'var(--bg-elevated)',
+                      borderColor: 'var(--border-strong)',
+                      color: 'var(--text-primary)',
+                    }
+                  : undefined
+              }
             >
               <div className="flex flex-wrap items-center justify-between gap-2 font-medium">
-                <span>
+                <span
+                  className={
+                    result.status === 'update-available'
+                      ? 'text-amber-600 dark:text-amber-300'
+                      : ''
+                  }
+                >
                   {result.status === 'up-to-date' &&
                     `${t.upToDate} (v${APP_VERSION})`}
                   {result.status === 'update-available' &&
@@ -2588,23 +2718,97 @@ function AboutTab() {
                     href={result.releaseUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 underline"
+                    className="inline-flex items-center gap-1 text-[11px] underline hover:opacity-80"
+                    style={{ color: 'var(--accent)' }}
                   >
                     <span>{t.viewRelease}</span>
                     <ExternalLink className="h-3 w-3" />
                   </a>
                 )}
               </div>
+
               {result.status === 'update-available' && result.releaseNotes && (
-                <div className="max-h-36 overflow-y-auto whitespace-pre-wrap border-t border-current/15 pt-2 text-[11px] opacity-90">
-                  {result.releaseNotes.slice(0, 600)}
+                <div
+                  className="max-h-44 overflow-y-auto rounded-lg border px-3 py-2 text-[11.5px]"
+                  style={{
+                    backgroundColor: 'var(--bg-app)',
+                    borderColor: 'var(--border-subtle)',
+                  }}
+                >
+                  <MarkdownRenderer
+                    content={result.releaseNotes.slice(0, 1800)}
+                    preserveLineBreaks={true}
+                  />
+                </div>
+              )}
+
+              {result.status === 'update-available' && canAutoUpdate && targetAsset && (
+                <div className="space-y-2 pt-0.5">
+                  {progress && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                        <span>{progress.message}</span>
+                        {progress.total > 0 && (
+                          <span className="font-mono">
+                            {formatBytesMB(progress.downloaded)} / {formatBytesMB(progress.total)} ({progressPct}%)
+                          </span>
+                        )}
+                      </div>
+                      <div
+                        className="h-2 w-full overflow-hidden rounded-full"
+                        style={{ backgroundColor: 'var(--bg-app)' }}
+                      >
+                        <div
+                          className="h-full rounded-full transition-all duration-150"
+                          style={{
+                            width: `${progressPct}%`,
+                            backgroundColor: 'var(--accent)',
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {updateError && (
+                    <div className="rounded-lg bg-red-500/10 px-2.5 py-2 text-[11px] text-red-600 dark:text-red-300">
+                      {updateError}
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      {installMode === 'nsis' ? '将下载安装包并静默覆盖重启' : '将下载便携包并自动替换 exe 重启'}
+                      {targetAsset.size > 0 ? ` · ${formatBytesMB(targetAsset.size)}` : ''}
+                      {' · 强制校验 SHA-256'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleAutoUpdate()}
+                      disabled={updating}
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-medium text-white shadow-sm transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+                      style={{ backgroundColor: 'var(--accent)' }}
+                    >
+                      {updating ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Download className="h-3.5 w-3.5" />
+                      )}
+                      <span>{updating ? '正在更新...' : '立即下载并更新'}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {result.status === 'update-available' && !canAutoUpdate && isTauriRuntime() && !installMode && (
+                <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  当前旧版客户端暂不支持应用内自动覆盖，请先点右上角「查看 Release」下载一次新版；更新后即可一键自动更新。
                 </div>
               )}
             </div>
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-            <span>{t.updateProxyNote}</span>
+            <span>检查与下载更新均自动复用你的「网络代理」设置，且仅请求 GitHub 官方 Releases 并校验 SHA-256。</span>
             {settings.githubRepo?.trim() && /^[\w.-]+\/[\w.-]+$/.test(settings.githubRepo.trim()) && (
               <a
                 href={`https://github.com/${settings.githubRepo.trim()}/releases`}

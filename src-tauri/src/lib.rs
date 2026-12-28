@@ -3,7 +3,9 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::redirect::Policy;
 use reqwest::{Client, Method, Proxy, Response};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
+use std::io::Read;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -17,6 +19,9 @@ use url::Url;
 
 const MAX_BODY_BYTES: usize = 25 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 5;
+const MAX_UPDATE_BYTES: u64 = 120 * 1024 * 1024;
+const MAX_EXTRACTED_EXE_BYTES: u64 = 100 * 1024 * 1024;
+const MAX_CHECKSUMS_BYTES: usize = 64 * 1024;
 
 #[cfg(windows)]
 mod win_dwm {
@@ -752,6 +757,448 @@ fn tray_quit(app: AppHandle) {
     app.exit(0);
 }
 
+#[derive(Debug, Clone, Serialize)]
+struct InstallInfo {
+    #[serde(rename = "isTauri")]
+    is_tauri: bool,
+    mode: &'static str,
+    #[serde(rename = "exePath")]
+    exe_path: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct UpdateProgressEvent {
+    phase: &'static str,
+    downloaded: u64,
+    total: u64,
+    message: String,
+}
+
+fn emit_update_progress(app: &AppHandle, phase: &'static str, downloaded: u64, total: u64, message: impl Into<String>) {
+    let _ = app.emit(
+        "noriless-update-progress",
+        UpdateProgressEvent {
+            phase,
+            downloaded,
+            total,
+            message: message.into(),
+        },
+    );
+}
+
+fn detect_install_mode() -> (&'static str, String) {
+    match std::env::current_exe() {
+        Ok(exe) => {
+            let path_str = exe.to_string_lossy().to_string();
+            let is_nsis = exe
+                .parent()
+                .map(|dir| dir.join("uninstall.exe").exists())
+                .unwrap_or(false);
+            if is_nsis {
+                ("nsis", path_str)
+            } else {
+                ("portable", path_str)
+            }
+        }
+        Err(_) => ("portable", String::new()),
+    }
+}
+
+#[tauri::command]
+fn update_get_install_info() -> InstallInfo {
+    let (mode, exe_path) = detect_install_mode();
+    InstallInfo {
+        is_tauri: true,
+        mode,
+        exe_path,
+    }
+}
+
+fn is_allowed_update_host(url: &Url) -> bool {
+    if url.scheme() != "https" {
+        return false;
+    }
+    let host = url.host_str().unwrap_or("").to_lowercase();
+    host == "github.com"
+        || host == "objects.githubusercontent.com"
+        || host == "release-assets.githubusercontent.com"
+        || host.ends_with(".githubusercontent.com")
+}
+
+fn parse_github_release_repo(raw: &str) -> Result<String, String> {
+    let url = Url::parse(raw.trim()).map_err(|_| "无效的更新下载地址".to_string())?;
+    if url.scheme() != "https" || url.host_str().unwrap_or("").to_lowercase() != "github.com" {
+        return Err("仅允许从 github.com 的 HTTPS Release 下载更新".to_string());
+    }
+    let segs: Vec<&str> = url
+        .path_segments()
+        .map(|s| s.collect())
+        .unwrap_or_default();
+    if segs.len() < 6 || segs[2] != "releases" || segs[3] != "download" {
+        return Err("下载地址不是有效的 GitHub Release 资产链接".to_string());
+    }
+    Ok(format!("{}/{}", segs[0].to_lowercase(), segs[1].to_lowercase()))
+}
+
+fn is_safe_asset_filename(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && !name.contains("..")
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+async fn send_update_get(url: Url, proxy_cfg: Option<&ProxyConfig>) -> Result<Response, String> {
+    if !is_allowed_update_host(&url) {
+        return Err("已拦截非 GitHub 官方域名的更新请求".to_string());
+    }
+    let mut current_url = url;
+    for hop in 0..=MAX_REDIRECTS {
+        let (client, _) = build_client(&current_url, proxy_cfg)?;
+        let res = client
+            .get(current_url.clone())
+            .header("User-Agent", "NoriLess-Updater")
+            .send()
+            .await
+            .map_err(|e| format!("连接更新服务器失败: {}", e))?;
+        let status = res.status();
+        if status.is_redirection() {
+            let loc = match res.headers().get("location").and_then(|v| v.to_str().ok()) {
+                Some(l) if hop < MAX_REDIRECTS => l.to_string(),
+                _ => return Ok(res),
+            };
+            let next_url = current_url
+                .join(&loc)
+                .map_err(|_| "更新服务器返回了无效的重定向地址".to_string())?;
+            if !is_allowed_update_host(&next_url) {
+                return Err("已拦截更新重定向至非 GitHub 官方域名".to_string());
+            }
+            current_url = next_url;
+            continue;
+        }
+        return Ok(res);
+    }
+    Err("更新下载重定向次数过多".to_string())
+}
+
+fn parse_expected_sha256(checksums_text: &str, asset_name: &str) -> Option<String> {
+    for line in checksums_text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let mut parts = trimmed.split_whitespace();
+        let hash = match parts.next() {
+            Some(h) if h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()) => h,
+            _ => continue,
+        };
+        let file = match parts.next() {
+            Some(f) => f.trim_start_matches('*'),
+            None => continue,
+        };
+        if file.eq_ignore_ascii_case(asset_name) {
+            return Some(hash.to_lowercase());
+        }
+    }
+    None
+}
+
+fn constant_time_eq_hex(a: &str, b: &str) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.bytes().zip(b.bytes()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+#[cfg(windows)]
+fn extract_exe_from_zip(zip_path: &std::path::Path, out_exe: &std::path::Path) -> Result<(), String> {
+    let file = std::fs::File::open(zip_path).map_err(|e| format!("打开更新包失败: {}", e))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("解析更新包失败: {}", e))?;
+
+    for i in 0..archive.len() {
+        let entry = archive
+            .by_index(i)
+            .map_err(|e| format!("读取更新包条目失败: {}", e))?;
+        if !entry.is_file() {
+            continue;
+        }
+        let base = entry
+            .name()
+            .rsplit(|c| c == '/' || c == '\\')
+            .next()
+            .unwrap_or("");
+        if !base.eq_ignore_ascii_case("NoriLess.exe") {
+            continue;
+        }
+        if entry.size() > MAX_EXTRACTED_EXE_BYTES {
+            return Err("更新包内主程序体积异常，已中止解压".to_string());
+        }
+
+        let mut out_file =
+            std::fs::File::create(out_exe).map_err(|e| format!("创建临时程序文件失败: {}", e))?;
+        let mut limited = entry.take(MAX_EXTRACTED_EXE_BYTES + 1);
+        let copied = std::io::copy(&mut limited, &mut out_file)
+            .map_err(|e| format!("解压主程序失败: {}", e))?;
+        if copied > MAX_EXTRACTED_EXE_BYTES {
+            let _ = std::fs::remove_file(out_exe);
+            return Err("更新包解压大小超出安全限制".to_string());
+        }
+        return Ok(());
+    }
+
+    Err("更新包中未找到 NoriLess.exe".to_string())
+}
+
+#[cfg(windows)]
+fn write_utf8_bom_file(path: &std::path::Path, content: &str) -> Result<(), String> {
+    let mut bytes = Vec::with_capacity(3 + content.len());
+    bytes.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
+    bytes.extend_from_slice(content.as_bytes());
+    std::fs::write(path, bytes).map_err(|e| format!("写入更新脚本失败: {}", e))
+}
+
+#[tauri::command]
+async fn update_download_and_install(
+    app: AppHandle,
+    asset_url: String,
+    asset_name: String,
+    checksums_url: String,
+    mode: String,
+    proxy: Option<ProxyConfig>,
+) -> Result<(), String> {
+    #[cfg(not(windows))]
+    {
+        let _ = (app, asset_url, asset_name, checksums_url, mode, proxy);
+        return Err("自动覆盖更新目前仅支持 Windows 桌面版".to_string());
+    }
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+        if !is_safe_asset_filename(&asset_name) {
+            return Err("更新文件名不合法".to_string());
+        }
+        let asset_repo = parse_github_release_repo(&asset_url)?;
+        let checksum_repo = parse_github_release_repo(&checksums_url)?;
+        if asset_repo != checksum_repo {
+            return Err("更新包与校验文件来源仓库不一致".to_string());
+        }
+        if !checksums_url.to_lowercase().ends_with("/sha256sums.txt") {
+            return Err("校验文件必须为 Release 中的 SHA256SUMS.txt".to_string());
+        }
+
+        let is_nsis = mode == "nsis";
+        if is_nsis && !asset_name.to_lowercase().ends_with(".exe") {
+            return Err("安装版更新必须为 .exe 安装包".to_string());
+        }
+        if !is_nsis && !asset_name.to_lowercase().ends_with(".zip") {
+            return Err("便携版更新必须为 .zip 压缩包".to_string());
+        }
+
+        let parsed_checksum_url =
+            Url::parse(checksums_url.trim()).map_err(|_| "校验文件链接无效".to_string())?;
+        let parsed_asset_url =
+            Url::parse(asset_url.trim()).map_err(|_| "更新包链接无效".to_string())?;
+
+        // Step 1: Fetch SHA256SUMS.txt
+        emit_update_progress(&app, "verifying", 0, 0, "正在获取版本校验信息...");
+        let sum_resp = send_update_get(parsed_checksum_url, proxy.as_ref()).await?;
+        if !sum_resp.status().is_success() {
+            return Err(format!("获取 SHA256SUMS.txt 失败（HTTP {}）", sum_resp.status().as_u16()));
+        }
+        let sum_bytes = sum_resp
+            .bytes()
+            .await
+            .map_err(|e| format!("读取校验文件失败: {}", e))?;
+        if sum_bytes.len() > MAX_CHECKSUMS_BYTES {
+            return Err("校验文件体积异常".to_string());
+        }
+        let sum_text = String::from_utf8_lossy(&sum_bytes);
+        let expected_sha = parse_expected_sha256(&sum_text, &asset_name)
+            .ok_or_else(|| format!("SHA256SUMS.txt 中未找到 {} 的校验值", asset_name))?;
+
+        // Step 2: Prepare temp dir & download asset with live progress + streaming SHA-256
+        let temp_dir = std::env::temp_dir().join("noriless-update");
+        if temp_dir.exists() {
+            let _ = std::fs::remove_dir_all(&temp_dir);
+        }
+        std::fs::create_dir_all(&temp_dir)
+            .map_err(|e| format!("创建临时更新目录失败: {}", e))?;
+        let download_path = temp_dir.join(&asset_name);
+
+        emit_update_progress(&app, "downloading", 0, 0, "正在连接下载服务器...");
+        let resp = send_update_get(parsed_asset_url, proxy.as_ref()).await?;
+        if !resp.status().is_success() {
+            let _ = std::fs::remove_dir_all(&temp_dir);
+            return Err(format!("下载更新失败（HTTP {}）", resp.status().as_u16()));
+        }
+
+        let total = resp.content_length().unwrap_or(0);
+        if total > MAX_UPDATE_BYTES {
+            let _ = std::fs::remove_dir_all(&temp_dir);
+            return Err("更新包超过安全大小限制 (120 MB)".to_string());
+        }
+
+        let mut out_file = std::fs::File::create(&download_path)
+            .map_err(|e| format!("创建下载文件失败: {}", e))?;
+        let mut hasher = Sha256::new();
+        let mut downloaded: u64 = 0;
+        let mut last_emit = Instant::now();
+        let mut stream = resp.bytes_stream();
+
+        while let Some(chunk_res) = stream.next().await {
+            let chunk = match chunk_res {
+                Ok(c) => c,
+                Err(e) => {
+                    drop(out_file);
+                    let _ = std::fs::remove_dir_all(&temp_dir);
+                    return Err(format!("下载中断: {}", e));
+                }
+            };
+            downloaded = downloaded.saturating_add(chunk.len() as u64);
+            if downloaded > MAX_UPDATE_BYTES {
+                drop(out_file);
+                let _ = std::fs::remove_dir_all(&temp_dir);
+                return Err("下载文件超过安全大小限制 (120 MB)".to_string());
+            }
+            if let Err(e) = std::io::Write::write_all(&mut out_file, &chunk) {
+                drop(out_file);
+                let _ = std::fs::remove_dir_all(&temp_dir);
+                return Err(format!("写入下载文件失败: {}", e));
+            }
+            hasher.update(&chunk);
+
+            if last_emit.elapsed() >= Duration::from_millis(120) || (total > 0 && downloaded >= total) {
+                emit_update_progress(&app, "downloading", downloaded, total, "正在下载更新包...");
+                last_emit = Instant::now();
+            }
+        }
+        drop(out_file);
+
+        // Step 3: Mandatory SHA-256 verification
+        emit_update_progress(&app, "verifying", downloaded, total.max(downloaded), "正在校验 SHA-256 完整性...");
+        let digest = hasher.finalize();
+        let actual_sha: String = digest.iter().map(|b| format!("{:02x}", b)).collect();
+        if !constant_time_eq_hex(&actual_sha, &expected_sha) {
+            let _ = std::fs::remove_dir_all(&temp_dir);
+            return Err("SHA-256 校验未通过，已自动删除下载文件，请稍后重试。".to_string());
+        }
+
+        // Step 4: Apply update
+        if is_nsis {
+            emit_update_progress(&app, "installing", downloaded, total.max(downloaded), "校验通过，正在启动安装程序并自动重启...");
+            std::process::Command::new(&download_path)
+                .args(["/P", "/R", "/UPDATE"])
+                .spawn()
+                .map_err(|e| format!("启动安装程序失败: {}", e))?;
+        } else {
+            emit_update_progress(&app, "extracting", downloaded, total.max(downloaded), "校验通过，正在解压新版本...");
+            let new_exe = temp_dir.join("NoriLess.new.exe");
+            let dl_clone = download_path.clone();
+            let ne_clone = new_exe.clone();
+            tokio::task::spawn_blocking(move || extract_exe_from_zip(&dl_clone, &ne_clone))
+                .await
+                .map_err(|e| format!("解压任务异常: {}", e))??;
+
+            let target_exe = std::env::current_exe()
+                .map_err(|e| format!("无法获取当前程序路径: {}", e))?;
+            let target_dir = target_exe
+                .parent()
+                .ok_or_else(|| "无法获取当前程序目录".to_string())?;
+
+            // Ensure target directory is writable before exiting app
+            let probe = target_dir.join(".noriless-write-test");
+            match std::fs::File::create(&probe) {
+                Ok(_) => {
+                    let _ = std::fs::remove_file(&probe);
+                }
+                Err(_) => {
+                    let _ = std::fs::remove_dir_all(&temp_dir);
+                    return Err("当前目录没有写入权限，请将 NoriLess 移至桌面或非系统盘后重试自动更新。".to_string());
+                }
+            }
+
+            let plan_path = temp_dir.join("plan.json");
+            let plan_json = serde_json::json!({
+                "pid": std::process::id(),
+                "newExe": new_exe.to_string_lossy().to_string(),
+                "targetExe": target_exe.to_string_lossy().to_string(),
+                "tempDir": temp_dir.to_string_lossy().to_string(),
+            });
+            std::fs::write(&plan_path, plan_json.to_string())
+                .map_err(|e| format!("写入更新计划失败: {}", e))?;
+
+            let script_path = temp_dir.join("apply-update.ps1");
+            let ps_script = r#"param([string]$PlanPath)
+$ErrorActionPreference = 'Stop'
+$plan = $null
+try {
+  $plan = Get-Content -LiteralPath $PlanPath -Raw -Encoding UTF8 | ConvertFrom-Json
+  $pidToWait = [int]$plan.pid
+  for ($i = 0; $i -lt 60; $i++) {
+    if (-not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) { break }
+    Start-Sleep -Milliseconds 250
+  }
+  Start-Sleep -Milliseconds 350
+  $backup = "$($plan.targetExe).bak"
+  if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue }
+  if (Test-Path -LiteralPath $plan.targetExe) {
+    Move-Item -LiteralPath $plan.targetExe -Destination $backup -Force
+  }
+  try {
+    Move-Item -LiteralPath $plan.newExe -Destination $plan.targetExe -Force
+    if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue }
+  } catch {
+    if ((Test-Path -LiteralPath $backup) -and (-not (Test-Path -LiteralPath $plan.targetExe))) {
+      Move-Item -LiteralPath $backup -Destination $plan.targetExe -Force -ErrorAction SilentlyContinue
+    }
+    throw
+  }
+  Start-Process -FilePath $plan.targetExe
+} finally {
+  Start-Sleep -Milliseconds 500
+  if ($plan -and $plan.tempDir -and (Test-Path -LiteralPath $plan.tempDir)) {
+    Remove-Item -LiteralPath $plan.tempDir -Recurse -Force -ErrorAction SilentlyContinue
+  }
+}
+"#;
+            write_utf8_bom_file(&script_path, ps_script)?;
+
+            emit_update_progress(&app, "installing", downloaded, total.max(downloaded), "正在自动替换并重启 NoriLess...");
+            std::process::Command::new("powershell.exe")
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-WindowStyle",
+                    "Hidden",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                ])
+                .arg(&script_path)
+                .arg(&plan_path)
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+                .map_err(|e| format!("启动更新助手失败: {}", e))?;
+        }
+
+        let app_exit = app.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            app_exit.exit(0);
+        });
+
+        Ok(())
+    }
+}
+
 #[allow(dead_code)]
 fn _keep_webview_window_import(_w: &WebviewWindow) {}
 
@@ -836,6 +1283,8 @@ pub fn run() {
             tray_new_chat,
             tray_open_settings,
             tray_quit,
+            update_get_install_info,
+            update_download_and_install,
         ])
         .run(tauri::generate_context!())
         .expect("error while running NoriLess desktop application");

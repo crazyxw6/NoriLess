@@ -1,6 +1,6 @@
 [package]
 name = "noriless"
-version = "0.2.4"
+version = "0.2.5"
 description = "Thin, calm, privacy-first local AI chat client"
 authors = ["NoriLess Contributors"]
 edition = "2021"
@@ -20,6 +20,8 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "socks", "http2"] }
 futures-util = "0.3"
 url = "2"
+sha2 = "0.10"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.52"
