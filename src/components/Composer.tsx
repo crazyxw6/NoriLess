@@ -1,0 +1,967 @@
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type DragEvent,
+  type KeyboardEvent,
+} from 'react';
+import JSZip from 'jszip';
+import {
+  AlertTriangle,
+  ArrowUp,
+  Bot,
+  FileArchive,
+  FileText,
+  FolderOpen,
+  Gauge,
+  Image as ImageIcon,
+  Plus,
+  ShieldCheck,
+  ShieldOff,
+  Square,
+  X,
+} from 'lucide-react';
+import type { MessageAttachment, ReasoningEffort } from '../types';
+import { createId, DEFAULT_SETTINGS, REASONING_LEVELS } from '../lib/defaults';
+import { useChatStore } from '../store/useChatStore';
+import { Select } from './Select';
+import { useI18n } from '../lib/i18n';
+import { isImeComposing } from '../lib/ime';
+import { putImage } from '../lib/imageStore';
+
+const TEXT_EXTENSIONS =
+  /\.(txt|md|markdown|json|csv|tsv|log|js|jsx|ts|tsx|mjs|cjs|py|go|rs|java|c|cpp|h|hpp|cs|rb|php|sh|bat|ps1|sql|html|htm|css|scss|xml|svg|yaml|yml|toml|ini|env|conf|vue|svelte|astro|proto|graphql)$/i;
+
+const IGNORED_PATH_SEGMENTS =
+  /(^|\/)(node_modules|\.git|dist|build|\.next|\.nuxt|target|__pycache__|\.venv|venv|\.cache)(\/|$)/i;
+
+const SAFE_RASTER_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+const MAX_ARCHIVE_FILES = 30;
+const MAX_SINGLE_TEXT_BYTES = 200 * 1024;
+const MAX_ARCHIVE_TOTAL_BYTES = 600 * 1024;
+const MAX_ZIP_ENTRY_UNCOMPRESSED_BYTES = 2 * 1024 * 1024;
+const MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES = 15 * 1024 * 1024;
+const LONG_PASTE_THRESHOLD = 6000;
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+function readFileAsText(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = reject;
+    reader.readAsText(file, 'utf-8');
+  });
+}
+
+function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
+}
+
+async function extractZipAttachment(file: File): Promise<MessageAttachment | null> {
+  if (file.size > 20 * 1024 * 1024) return null; // safety cap against huge zips
+  const buf = await file.arrayBuffer();
+  const zip = await JSZip.loadAsync(buf);
+
+  const chunks: string[] = [];
+  let totalBytes = 0;
+  let fileCount = 0;
+  let skipped = 0;
+
+  const entries = Object.values(zip.files).sort((a, b) => a.name.localeCompare(b.name));
+  let totalUncompressedRead = 0;
+  for (const entry of entries) {
+    if (entry.dir) continue;
+    if (IGNORED_PATH_SEGMENTS.test(entry.name)) continue;
+    if (!TEXT_EXTENSIONS.test(entry.name)) continue;
+    if (fileCount >= MAX_ARCHIVE_FILES || totalBytes >= MAX_ARCHIVE_TOTAL_BYTES) {
+      skipped += 1;
+      continue;
+    }
+    // ZIP bomb protection: inspect declared uncompressed size before inflating
+    const declaredSize = (entry as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize ?? 0;
+    if (
+      declaredSize > MAX_ZIP_ENTRY_UNCOMPRESSED_BYTES ||
+      totalUncompressedRead + declaredSize > MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES
+    ) {
+      skipped += 1;
+      continue;
+    }
+    const content = await entry.async('string');
+    totalUncompressedRead += content.length;
+    if (totalUncompressedRead > MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES) {
+      skipped += 1;
+      break;
+    }
+    if (content.includes('\u0000')) continue; // skip disguised binary
+    const clipped =
+      content.length > MAX_SINGLE_TEXT_BYTES
+        ? `${content.slice(0, MAX_SINGLE_TEXT_BYTES)}\n... (文件过大已截断)`
+        : content;
+    totalBytes += clipped.length;
+    fileCount += 1;
+    chunks.push(`### ${entry.name}\n\`\`\`\n${clipped}\n\`\`\``);
+  }
+
+  if (fileCount === 0) return null;
+  if (skipped > 0) {
+    chunks.push(`\n（注：为控制上下文大小，其余 ${skipped} 个文件已略过）`);
+  }
+
+  return {
+    id: createId(),
+    name: file.name,
+    mimeType: 'application/zip',
+    dataUrl: '',
+    kind: 'archive',
+    textContent: chunks.join('\n\n'),
+    fileCount,
+    size: totalBytes,
+  };
+}
+
+async function extractFolderAttachment(files: File[]): Promise<MessageAttachment | null> {
+  if (files.length === 0) return null;
+  const firstRel = (files[0] as File & { webkitRelativePath?: string }).webkitRelativePath || '';
+  const folderName = firstRel.split('/')[0] || '文件夹';
+
+  const chunks: string[] = [];
+  let totalBytes = 0;
+  let fileCount = 0;
+  let skipped = 0;
+
+  const sorted = [...files].sort((a, b) => {
+    const pa = (a as File & { webkitRelativePath?: string }).webkitRelativePath || a.name;
+    const pb = (b as File & { webkitRelativePath?: string }).webkitRelativePath || b.name;
+    return pa.localeCompare(pb);
+  });
+
+  for (const file of sorted) {
+    const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
+    if (IGNORED_PATH_SEGMENTS.test(rel)) continue;
+    if (!TEXT_EXTENSIONS.test(file.name)) continue;
+    if (fileCount >= MAX_ARCHIVE_FILES || totalBytes >= MAX_ARCHIVE_TOTAL_BYTES) {
+      skipped += 1;
+      continue;
+    }
+    if (file.size > MAX_SINGLE_TEXT_BYTES * 2) {
+      skipped += 1;
+      continue;
+    }
+    const content = await readFileAsText(file);
+    if (content.includes('\u0000')) continue;
+    const clipped =
+      content.length > MAX_SINGLE_TEXT_BYTES
+        ? `${content.slice(0, MAX_SINGLE_TEXT_BYTES)}\n... (文件过大已截断)`
+        : content;
+    totalBytes += clipped.length;
+    fileCount += 1;
+    chunks.push(`### ${rel}\n\`\`\`\n${clipped}\n\`\`\``);
+  }
+
+  if (fileCount === 0) return null;
+  if (skipped > 0) {
+    chunks.push(`\n（注：为控制上下文大小，其余 ${skipped} 个文件已略过）`);
+  }
+
+  return {
+    id: createId(),
+    name: `${folderName}/`,
+    mimeType: 'inode/directory',
+    dataUrl: '',
+    kind: 'archive',
+    textContent: chunks.join('\n\n'),
+    fileCount,
+    size: totalBytes,
+  };
+}
+
+export function Composer() {
+  const [attachments, setAttachments] = useState<MessageAttachment[]>([]);
+  const [dragging, setDragging] = useState(false);
+  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
+  const [reasoningOpen, setReasoningOpen] = useState(false);
+  const [confirmDisablePrivacy, setConfirmDisablePrivacy] = useState(false);
+  const [uploadNotice, setUploadNotice] = useState<string | null>(null);
+  const [longPasteCandidate, setLongPasteCandidate] = useState<string | null>(null);
+
+  const { t } = useI18n();
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const zipInputRef = useRef<HTMLInputElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
+  const attachMenuRef = useRef<HTMLDivElement>(null);
+  const reasoningMenuRef = useRef<HTMLDivElement>(null);
+
+  const settings = useChatStore((s) => s.settings);
+  const providers = useChatStore((s) => s.providers);
+  const assistants = useChatStore((s) => s.assistants);
+  const activeConversationId = useChatStore((s) => s.activeConversationId);
+  const activeConv = useChatStore((s) =>
+    s.conversations.find((c) => c.id === s.activeConversationId),
+  );
+  const currentProviderId = activeConv?.providerId ?? settings.activeProviderId;
+  const currentModelId = activeConv?.model ?? settings.activeModel;
+  const currentProvider = providers.find((p) => p.id === currentProviderId);
+  const modelVisionDisabled =
+    currentProvider?.modelCapabilities?.[currentModelId]?.vision === false;
+  const hasImageAttachment = attachments.some((a) => a.kind !== 'text' && a.kind !== 'archive');
+  const draftKey = activeConversationId ?? '__new__';
+  const storedDraft = useChatStore((s) => s.drafts[activeConversationId ?? '__new__'] ?? '');
+  const setDraft = useChatStore((s) => s.setDraft);
+  const [text, setText] = useState(storedDraft);
+
+  const isStreaming = useChatStore((s) =>
+    s.activeConversationId ? Boolean(s.streamingConversationIds[s.activeConversationId]) : false,
+  );
+  const sendMessage = useChatStore((s) => s.sendMessage);
+  const stopStreaming = useChatStore((s) => s.stopStreaming);
+  const selectAssistant = useChatStore((s) => s.selectAssistant);
+  const updateSettings = useChatStore((s) => s.updateSettings);
+
+  // Sync draft cleanly when switching conversations
+  useEffect(() => {
+    setText(storedDraft);
+    setLongPasteCandidate(null);
+  }, [draftKey]);
+
+  const updateComposerText = (next: string) => {
+    setText(next);
+    setDraft(draftKey, next);
+  };
+
+  const privacy = { ...DEFAULT_SETTINGS.privacy, ...(settings.privacy ?? {}) };
+  const effort: ReasoningEffort = settings.reasoningEffort ?? 'auto';
+  const effortIndex = Math.max(
+    0,
+    REASONING_LEVELS.findIndex((l) => l.value === effort),
+  );
+  const currentLevel = REASONING_LEVELS[effortIndex];
+  const activeAssistantId = activeConv?.assistantId ?? settings.activeAssistantId;
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
+  }, [text]);
+
+  useEffect(() => {
+    if (!attachMenuOpen && !reasoningOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (attachMenuRef.current && !attachMenuRef.current.contains(e.target as Node)) {
+        setAttachMenuOpen(false);
+      }
+      if (reasoningMenuRef.current && !reasoningMenuRef.current.contains(e.target as Node)) {
+        setReasoningOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setAttachMenuOpen(false);
+        setReasoningOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKey as unknown as EventListener);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKey as unknown as EventListener);
+    };
+  }, [attachMenuOpen, reasoningOpen]);
+
+  const showTempNotice = (msg: string) => {
+    setUploadNotice(msg);
+    window.setTimeout(() => setUploadNotice(null), 3200);
+  };
+
+  const addFiles = async (files: File[]) => {
+    const added: MessageAttachment[] = [];
+    for (const file of files.slice(0, 8)) {
+      if (/\.zip$/i.test(file.name) || file.type === 'application/zip') {
+        try {
+          const zipAtt = await extractZipAttachment(file);
+          if (zipAtt) added.push(zipAtt);
+          else showTempNotice(`未在 ${file.name} 中找到可读取的文本/代码文件`);
+        } catch {
+          showTempNotice(`无法解压 ${file.name}，请确认 ZIP 格式有效`);
+        }
+      } else if (SAFE_RASTER_IMAGE_TYPES.has(file.type.toLowerCase())) {
+        if (file.size > 8 * 1024 * 1024) {
+          showTempNotice(`图片 ${file.name} 超过 8MB 上限`);
+          continue;
+        }
+        const dataUrl = await readFileAsDataUrl(file);
+        const imgId = createId();
+        void putImage(imgId, dataUrl);
+        added.push({
+          id: imgId,
+          name: file.name || 'image.png',
+          mimeType: file.type,
+          dataUrl,
+          kind: 'image',
+          size: file.size,
+        });
+      } else if (
+        file.type.startsWith('text/') ||
+        file.type === 'application/json' ||
+        file.type === 'application/xml' ||
+        TEXT_EXTENSIONS.test(file.name)
+      ) {
+        if (file.size > MAX_SINGLE_TEXT_BYTES) {
+          showTempNotice(`文件 ${file.name} 超过 200KB 上限`);
+          continue;
+        }
+        const textContent = await readFileAsText(file);
+        added.push({
+          id: createId(),
+          name: file.name || 'file.txt',
+          mimeType: file.type || 'text/plain',
+          dataUrl: '',
+          kind: 'text',
+          textContent,
+          size: file.size,
+        });
+      }
+    }
+    if (added.length > 0) {
+      setAttachments((prev) => [...prev, ...added].slice(0, 10));
+    }
+  };
+
+  const handleFolderPick = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    try {
+      const folderAtt = await extractFolderAttachment(Array.from(fileList));
+      if (folderAtt) {
+        setAttachments((prev) => [...prev, folderAtt].slice(0, 10));
+      } else {
+        showTempNotice('所选文件夹中没有可读取的文本/代码文件');
+      }
+    } catch {
+      showTempNotice('读取文件夹失败，请重试');
+    }
+  };
+
+  const handleSubmit = async () => {
+    if (isStreaming) {
+      stopStreaming();
+      return;
+    }
+    if (!text.trim() && attachments.length === 0) return;
+
+    const outgoingText = text;
+    const outgoingAtts = attachments;
+    const sent = await sendMessage(outgoingText, outgoingAtts);
+    if (sent) {
+      updateComposerText('');
+      setAttachments([]);
+      setLongPasteCandidate(null);
+      if (textareaRef.current) textareaRef.current.style.height = 'auto';
+    }
+  };
+
+  const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (isImeComposing(e)) return;
+    const wantSend =
+      settings.sendShortcut === 'enter'
+        ? e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey
+        : e.key === 'Enter' && (e.ctrlKey || e.metaKey);
+
+    if (wantSend) {
+      e.preventDefault();
+      void handleSubmit();
+    }
+  };
+
+  const handlePaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = Array.from(e.clipboardData.items);
+    const files = items
+      .filter((item) => item.kind === 'file')
+      .map((item) => item.getAsFile())
+      .filter((f): f is File => f !== null);
+    if (files.length > 0) {
+      e.preventDefault();
+      void addFiles(files);
+      return;
+    }
+    const pastedText = e.clipboardData.getData('text/plain');
+    if (pastedText && pastedText.length >= LONG_PASTE_THRESHOLD) {
+      setLongPasteCandidate(pastedText);
+    }
+  };
+
+  const convertLongPasteToFile = () => {
+    if (!longPasteCandidate) return;
+    const content = longPasteCandidate;
+    const clipped =
+      content.length > MAX_SINGLE_TEXT_BYTES
+        ? `${content.slice(0, MAX_SINGLE_TEXT_BYTES)}\n... (文本过大已截断)`
+        : content;
+    const att: MessageAttachment = {
+      id: createId(),
+      name: `pasted-${new Date().toISOString().slice(11, 19).replace(/:/g, '')}.txt`,
+      mimeType: 'text/plain',
+      dataUrl: '',
+      kind: 'text',
+      textContent: clipped,
+      size: clipped.length,
+    };
+    setAttachments((prev) => [...prev, att].slice(0, 10));
+    if (text.includes(content)) {
+      updateComposerText(text.replace(content, '').trim());
+    }
+    setLongPasteCandidate(null);
+  };
+
+  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setDragging(false);
+    const files = Array.from(e.dataTransfer.files);
+    void addFiles(files);
+  };
+
+  const handleShieldClick = () => {
+    if (privacy.enabled) {
+      setConfirmDisablePrivacy(true);
+    } else {
+      updateSettings({ privacy: { ...privacy, enabled: true } });
+    }
+  };
+
+  const canSend = text.trim().length > 0 || attachments.length > 0;
+  const chatWidthClass = settings.chatWidth === 'wide' ? 'max-w-5xl' : 'max-w-3xl';
+  const fillPercent = (effortIndex / (REASONING_LEVELS.length - 1)) * 100;
+
+  return (
+    <div className={`mx-auto w-full ${chatWidthClass} px-4 pb-4 pt-2`}>
+      {modelVisionDisabled && hasImageAttachment && (
+        <div
+          className="mb-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-center text-xs text-amber-700 dark:text-amber-300"
+        >
+          当前模型已标记为「不支持看图」，发送时将自动忽略图片（可在设置 → 模型编辑中调整）。
+        </div>
+      )}
+
+      {uploadNotice && (
+        <div
+          className="mb-2 rounded-xl border px-3 py-1.5 text-center text-xs"
+          style={{
+            backgroundColor: 'var(--bg-elevated)',
+            borderColor: 'var(--border-subtle)',
+            color: 'var(--text-secondary)',
+          }}
+        >
+          {uploadNotice}
+        </div>
+      )}
+
+      {longPasteCandidate && (
+        <div
+          className="mb-2 flex items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-xs"
+          style={{
+            backgroundColor: 'var(--accent-soft)',
+            borderColor: 'var(--accent)',
+            color: 'var(--text-primary)',
+          }}
+        >
+          <span>检测到刚粘贴了超长文本（{longPasteCandidate.length} 字符），是否转为文件附件保持聊天整洁？</span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={convertLongPasteToFile}
+              className="cursor-pointer rounded-lg px-2 py-1 text-[11px] font-medium text-white transition hover:opacity-90"
+              style={{ backgroundColor: 'var(--accent)' }}
+            >
+              转为附件
+            </button>
+            <button
+              type="button"
+              onClick={() => setLongPasteCandidate(null)}
+              className="cursor-pointer rounded-lg p-1 opacity-70 hover:opacity-100"
+              aria-label="忽略"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={handleDrop}
+        className="rounded-2xl border p-2.5 shadow-sm transition"
+        style={{
+          backgroundColor: 'var(--bg-surface)',
+          borderColor: dragging ? 'var(--accent)' : 'var(--border-strong)',
+        }}
+      >
+        {/* Attachment thumbnails & file/archive chips (scrollable cap so composer never gets squeezed) */}
+        {attachments.length > 0 && (
+          <div className="mb-2 flex max-h-28 flex-wrap gap-2 overflow-y-auto px-1">
+            {attachments.map((att) =>
+              att.kind === 'text' || att.kind === 'archive' ? (
+                <div
+                  key={att.id}
+                  className="flex max-w-[240px] items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs"
+                  style={{
+                    backgroundColor: 'var(--bg-elevated)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  {att.kind === 'archive' ? (
+                    <FileArchive className="h-4 w-4 shrink-0" style={{ color: 'var(--accent)' }} />
+                  ) : (
+                    <FileText className="h-4 w-4 shrink-0" style={{ color: 'var(--accent)' }} />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-medium">{att.name}</div>
+                    <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                      {att.kind === 'archive' && att.fileCount ? `${att.fileCount} 个文件 · ` : ''}
+                      {typeof att.size === 'number' ? formatSize(att.size) : ''}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAttachments((prev) => prev.filter((item) => item.id !== att.id))
+                    }
+                    className="shrink-0 cursor-pointer rounded-full p-0.5 opacity-60 transition hover:opacity-100"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ) : (
+                <div
+                  key={att.id}
+                  className="group relative overflow-hidden rounded-xl border"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  <img
+                    src={att.dataUrl}
+                    alt={att.name}
+                    className="h-16 w-16 object-cover"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAttachments((prev) => prev.filter((item) => item.id !== att.id))
+                    }
+                    className="absolute top-1 right-1 cursor-pointer rounded-full bg-black/65 p-0.5 text-white transition hover:bg-black/85"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              ),
+            )}
+          </div>
+        )}
+
+        <textarea
+          ref={textareaRef}
+          rows={1}
+          value={text}
+          onChange={(e) => updateComposerText(e.target.value)}
+          onKeyDown={handleKeyDown}
+          onPaste={handlePaste}
+          placeholder={t.composerPlaceholder}
+          className="max-h-[220px] min-h-[42px] w-full resize-none bg-transparent px-1.5 py-1 text-sm leading-relaxed outline-none"
+          style={{ color: 'var(--text-primary)' }}
+        />
+
+        {/* Hidden file inputs */}
+        <input
+          ref={imageInputRef}
+          type="file"
+          accept="image/png,image/jpeg,image/gif,image/webp"
+          multiple
+          className="hidden"
+          onChange={(e) => {
+            if (e.target.files) void addFiles(Array.from(e.target.files));
+            e.target.value = '';
+          }}
+        />
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".txt,.md,.markdown,.json,.csv,.tsv,.log,.js,.jsx,.ts,.tsx,.mjs,.cjs,.py,.go,.rs,.java,.c,.cpp,.h,.hpp,.cs,.rb,.php,.sh,.bat,.ps1,.sql,.html,.htm,.css,.scss,.xml,.yaml,.yml,.toml,.ini,.env,.conf,.vue,.svelte"
+          multiple
+          className="hidden"
+          onChange={(e) => {
+            if (e.target.files) void addFiles(Array.from(e.target.files));
+            e.target.value = '';
+          }}
+        />
+        <input
+          ref={zipInputRef}
+          type="file"
+          accept=".zip,application/zip"
+          multiple
+          className="hidden"
+          onChange={(e) => {
+            if (e.target.files) void addFiles(Array.from(e.target.files));
+            e.target.value = '';
+          }}
+        />
+        <input
+          ref={folderInputRef}
+          type="file"
+          multiple
+          className="hidden"
+          {...({ webkitdirectory: '', directory: '' } as Record<string, string>)}
+          onChange={(e) => {
+            void handleFolderPick(e.target.files);
+            e.target.value = '';
+          }}
+        />
+
+        {/* Toolbar */}
+        <div className="mt-1.5 flex items-center justify-between gap-2 px-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {/* + Attach Menu */}
+            <div ref={attachMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setAttachMenuOpen((v) => !v);
+                  setReasoningOpen(false);
+                }}
+                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition hover:bg-[var(--bg-hover)]"
+                style={{
+                  color: attachMenuOpen ? 'var(--accent)' : 'var(--text-secondary)',
+                  backgroundColor: attachMenuOpen ? 'var(--accent-soft)' : 'transparent',
+                }}
+                title="添加图片、文件、ZIP 或文件夹"
+                aria-label="添加附件"
+              >
+                <Plus className={`h-4 w-4 transition-transform ${attachMenuOpen ? 'rotate-45' : ''}`} />
+              </button>
+
+              {attachMenuOpen && (
+                <div
+                  className="animate-modal-in absolute bottom-full left-0 z-40 mb-2 w-48 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border p-1.5 shadow-xl"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-strong)',
+                  }}
+                >
+                  {[
+                    {
+                      icon: ImageIcon,
+                      label: '添加图片',
+                      sub: 'PNG / JPG / WEBP',
+                      onClick: () => imageInputRef.current?.click(),
+                    },
+                    {
+                      icon: FileText,
+                      label: '添加文件',
+                      sub: 'TXT / MD / 代码等',
+                      onClick: () => fileInputRef.current?.click(),
+                    },
+                    {
+                      icon: FileArchive,
+                      label: '导入 ZIP 压缩包',
+                      sub: '自动读取内含文本',
+                      onClick: () => zipInputRef.current?.click(),
+                    },
+                    {
+                      icon: FolderOpen,
+                      label: '导入文件夹',
+                      sub: '跳过 node_modules 等',
+                      onClick: () => folderInputRef.current?.click(),
+                    },
+                  ].map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <button
+                        key={item.label}
+                        type="button"
+                        onClick={() => {
+                          setAttachMenuOpen(false);
+                          item.onClick();
+                        }}
+                        className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs transition hover:bg-[var(--bg-hover)]"
+                        style={{ color: 'var(--text-primary)' }}
+                      >
+                        <Icon className="h-4 w-4 shrink-0" style={{ color: 'var(--text-secondary)' }} />
+                        <div className="min-w-0">
+                          <div className="font-medium leading-tight">{item.label}</div>
+                          <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                            {item.sub}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Privacy Shield Toggle (asks confirmation before disabling!) */}
+            <button
+              type="button"
+              onClick={handleShieldClick}
+              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition hover:bg-[var(--bg-hover)]"
+              style={{
+                color: privacy.enabled ? 'var(--accent)' : 'var(--text-muted)',
+                backgroundColor: privacy.enabled ? 'var(--accent-soft)' : 'transparent',
+              }}
+              title={
+                privacy.enabled
+                  ? '隐私脱敏已开启（点击将弹出确认提示）'
+                  : '隐私脱敏已关闭（点击重新开启）'
+              }
+              aria-label="隐私脱敏开关"
+            >
+              {privacy.enabled ? (
+                <ShieldCheck className="h-4 w-4" />
+              ) : (
+                <ShieldOff className="h-4 w-4" />
+              )}
+            </button>
+
+            {/* Assistant preset selector */}
+            <Select
+              size="sm"
+              placement="top"
+              ariaLabel={t.switchAssistant}
+              value={activeAssistantId}
+              onChange={selectAssistant}
+              icon={<Bot className="h-3.5 w-3.5" />}
+              options={assistants.map((a) => ({
+                value: a.id,
+                label: a.name,
+                description: a.description,
+              }))}
+            />
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            {/* Reasoning Effort Slider Popover */}
+            <div ref={reasoningMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setReasoningOpen((v) => !v);
+                  setAttachMenuOpen(false);
+                }}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-xs transition hover:bg-[var(--bg-hover)]"
+                style={{
+                  backgroundColor:
+                    reasoningOpen || (effort !== 'auto' && effort !== 'off')
+                      ? 'var(--accent-soft)'
+                      : 'var(--bg-elevated)',
+                  color:
+                    effort !== 'auto' && effort !== 'off'
+                      ? 'var(--accent)'
+                      : 'var(--text-secondary)',
+                }}
+                title={`推理强度：${currentLevel.label}（${currentLevel.desc}）`}
+              >
+                <Gauge className="h-3.5 w-3.5 shrink-0" />
+                <span>{currentLevel.shortLabel}</span>
+              </button>
+
+              {reasoningOpen && (
+                <div
+                  className="animate-modal-in absolute right-0 bottom-full z-40 mb-2 w-64 max-w-[calc(100vw-2rem)] rounded-2xl border p-3.5 shadow-xl"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-strong)',
+                  }}
+                >
+                  <div className="mb-3 flex items-center justify-between text-xs">
+                    <span className="inline-flex items-center gap-1.5 font-medium" style={{ color: 'var(--text-primary)' }}>
+                      <Gauge className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
+                      <span>推理强度</span>
+                    </span>
+                    <span className="font-semibold" style={{ color: 'var(--accent)' }}>
+                      {currentLevel.label}
+                    </span>
+                  </div>
+
+                  {/* Capsule track slider */}
+                  <div className="relative py-2">
+                    <div
+                      className="relative h-5 w-full overflow-hidden rounded-full border"
+                      style={{
+                        backgroundColor: 'var(--bg-elevated)',
+                        borderColor: 'var(--border-subtle)',
+                      }}
+                    >
+                      <div
+                        className="h-full rounded-full transition-all duration-150"
+                        style={{
+                          width: `${Math.max(10, fillPercent)}%`,
+                          backgroundColor: 'var(--accent)',
+                          opacity: effort === 'off' ? 0.35 : 1,
+                        }}
+                      />
+                    </div>
+
+                    {/* Step dots */}
+                    <div className="pointer-events-none absolute inset-x-2.5 top-1/2 flex -translate-y-1/2 justify-between">
+                      {REASONING_LEVELS.map((lvl, idx) => (
+                        <span
+                          key={lvl.value}
+                          className="h-1.5 w-1.5 rounded-full"
+                          style={{
+                            backgroundColor:
+                              idx <= effortIndex ? 'rgba(255,255,255,0.65)' : 'var(--border-strong)',
+                          }}
+                        />
+                      ))}
+                    </div>
+
+                    {/* Thumb */}
+                    <div
+                      className="pointer-events-none absolute top-1/2 h-6 w-6 -translate-y-1/2 rounded-full border-2 bg-white shadow-md transition-all duration-150"
+                      style={{
+                        left: `calc(${fillPercent}% - ${fillPercent * 0.24}px)`,
+                        borderColor: 'var(--accent)',
+                      }}
+                    />
+
+                    {/* Accessible native range input overlay */}
+                    <input
+                      type="range"
+                      min={0}
+                      max={REASONING_LEVELS.length - 1}
+                      step={1}
+                      value={effortIndex}
+                      onChange={(e) => {
+                        const lvl = REASONING_LEVELS[Number(e.target.value)];
+                        if (lvl) updateSettings({ reasoningEffort: lvl.value });
+                      }}
+                      aria-label="推理强度"
+                      className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                    />
+                  </div>
+
+                  {/* Labels row */}
+                  <div className="mt-1 flex justify-between text-[10px]">
+                    {REASONING_LEVELS.map((lvl) => {
+                      const active = lvl.value === effort;
+                      return (
+                        <button
+                          key={lvl.value}
+                          type="button"
+                          onClick={() => updateSettings({ reasoningEffort: lvl.value })}
+                          className="cursor-pointer transition"
+                          style={{
+                            color: active ? 'var(--accent)' : 'var(--text-muted)',
+                            fontWeight: active ? 600 : 400,
+                          }}
+                        >
+                          {lvl.shortLabel}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="mt-2.5 text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                    {currentLevel.desc}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <span className="hidden text-[11px] lg:inline" style={{ color: 'var(--text-muted)' }}>
+              {settings.sendShortcut === 'enter'
+                ? t.shortcutEnterHint
+                : t.shortcutCtrlEnterHint}
+            </span>
+            <button
+              type="button"
+              onClick={() => void handleSubmit()}
+              disabled={!isStreaming && !canSend}
+              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl text-white transition disabled:cursor-not-allowed disabled:opacity-35"
+              style={{
+                backgroundColor: isStreaming ? '#ef4444' : 'var(--accent)',
+              }}
+              title={isStreaming ? t.stop : t.send}
+            >
+              {isStreaming ? (
+                <Square className="h-3.5 w-3.5 fill-current" />
+              ) : (
+                <ArrowUp className="h-4 w-4" />
+              )}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Confirmation dialog before disabling Privacy Redaction */}
+      {confirmDisablePrivacy && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
+          onClick={() => setConfirmDisablePrivacy(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="确认关闭隐私脱敏"
+            className="animate-modal-in w-full max-w-sm rounded-2xl border p-5 shadow-2xl"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-strong)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-500">
+                <AlertTriangle className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold">是否关闭隐私脱敏？</h3>
+                <p
+                  className="mt-1.5 text-xs leading-relaxed"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  关闭后，你发送的手机号、邮箱、API 密钥、UUID、实体地址和文件内容将<strong>不再脱敏</strong>，会直接发送给模型厂商。
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDisablePrivacy(false)}
+                className="cursor-pointer rounded-xl px-3.5 py-2 text-xs font-medium text-white transition hover:opacity-90"
+                style={{ backgroundColor: 'var(--accent)' }}
+              >
+                继续保持开启
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  updateSettings({ privacy: { ...privacy, enabled: false } });
+                  setConfirmDisablePrivacy(false);
+                }}
+                className="cursor-pointer rounded-xl border border-red-500/35 px-3.5 py-2 text-xs font-medium text-red-500 transition hover:bg-red-500/10"
+              >
+                确认关闭
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

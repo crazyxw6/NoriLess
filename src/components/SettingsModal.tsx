@@ -1,0 +1,2578 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Activity,
+  Bot,
+  Brain,
+  Check,
+  CheckCircle2,
+  Download,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Globe,
+  Info,
+  Loader2,
+  Palette,
+  Pencil,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Server,
+  ShieldCheck,
+  Sliders,
+  Trash2,
+  Upload,
+  Volume2,
+  X,
+} from 'lucide-react';
+import type {
+  AccentColor,
+  ApiProtocol,
+  ChatWidth,
+  FontSize,
+  LanguageMode,
+  ProxyMode,
+  SendShortcut,
+  ThemeMode,
+} from '../types';
+import { useChatStore, type SettingsTab } from '../store/useChatStore';
+import { ACCENT_PALETTES, APP_VERSION, DEFAULT_SETTINGS, getModelDisplayName } from '../lib/defaults';
+import { createRedactionContext, redactText } from '../lib/privacy';
+import { Select } from './Select';
+import { ModelIcon } from './ModelIcon';
+import { LANGUAGE_OPTIONS, useI18n } from '../lib/i18n';
+import { isImeComposing } from '../lib/ime';
+import {
+  checkGithubUpdate,
+  fetchLocalProxyStatus,
+  fetchProviderModels,
+  isLocalProxyAvailable,
+  testProviderConnection,
+  testProxyConnection,
+  type LocalProxyStatus,
+} from '../lib/api';
+import { exportFullBackup, parseBackupFile } from '../lib/export';
+import { playCompletionSound, SOUND_OPTIONS } from '../lib/sound';
+import { getTotalImageStorageBytes } from '../lib/imageStore';
+
+export function SettingsModal() {
+  const settingsOpen = useChatStore((s) => s.settingsOpen);
+  const settingsTab = useChatStore((s) => s.settingsTab);
+  const setSettingsOpen = useChatStore((s) => s.setSettingsOpen);
+  const setSettingsTab = useChatStore((s) => s.setSettingsTab);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const { t } = useI18n();
+
+  useEffect(() => {
+    if (contentRef.current) contentRef.current.scrollTop = 0;
+  }, [settingsTab]);
+
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented) setSettingsOpen(false);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [settingsOpen, setSettingsOpen]);
+
+  if (!settingsOpen) return null;
+
+  const tabs: Array<{
+    id: SettingsTab;
+    label: string;
+    icon: typeof Server;
+  }> = [
+    { id: 'providers', label: t.tabProviders, icon: Server },
+    { id: 'assistants', label: t.tabAssistants, icon: Bot },
+    { id: 'appearance', label: t.tabAppearance, icon: Palette },
+    { id: 'proxy', label: t.tabProxy, icon: Globe },
+    { id: 'privacy', label: t.tabPrivacy, icon: ShieldCheck },
+    { id: 'general', label: t.tabGeneral, icon: Sliders },
+    { id: 'about', label: t.tabAbout, icon: Info },
+  ];
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 backdrop-blur-[2px] sm:p-6"
+      onClick={() => setSettingsOpen(false)}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={t.settingsTitle}
+        className="animate-modal-in flex h-[86vh] max-h-[740px] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border shadow-2xl"
+        style={{
+          backgroundColor: 'var(--bg-surface)',
+          borderColor: 'var(--border-strong)',
+        }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div
+          className="flex h-14 shrink-0 items-center justify-between border-b px-5"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-base font-semibold">{t.settingsTitle}</h2>
+            <span className="hidden text-xs sm:inline" style={{ color: 'var(--text-muted)' }}>
+              {t.settingsLocalNote}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(false)}
+            aria-label={t.closeSettings}
+            title={t.closeSettings}
+            className="cursor-pointer rounded-lg p-1.5 transition hover:bg-[var(--bg-hover)]"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
+          {/* Nav */}
+          <nav
+            className="flex shrink-0 gap-1 overflow-x-auto border-b p-2 sm:w-48 sm:flex-col sm:border-r sm:border-b-0 sm:p-3"
+            style={{
+              backgroundColor: 'var(--bg-sidebar)',
+              borderColor: 'var(--border-subtle)',
+            }}
+          >
+            {tabs.map((t) => {
+              const Icon = t.icon;
+              const active = settingsTab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setSettingsTab(t.id)}
+                  className="flex shrink-0 cursor-pointer items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium transition sm:w-full"
+                  style={{
+                    backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
+                    color: active ? 'var(--accent)' : 'var(--text-secondary)',
+                  }}
+                >
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span>{t.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Content */}
+          <div ref={contentRef} className="min-h-0 flex-1 overflow-y-auto p-5">
+            {settingsTab === 'providers' && <ProvidersTab />}
+            {settingsTab === 'assistants' && <AssistantsTab />}
+            {settingsTab === 'appearance' && <AppearanceTab />}
+            {settingsTab === 'proxy' && <ProxyTab />}
+            {settingsTab === 'privacy' && <PrivacyTab />}
+            {settingsTab === 'general' && <GeneralTab />}
+            {settingsTab === 'about' && <AboutTab />}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ProvidersTab() {
+  const { t } = useI18n();
+  const providers = useChatStore((s) => s.providers);
+  const settings = useChatStore((s) => s.settings);
+  const updateProvider = useChatStore((s) => s.updateProvider);
+  const addCustomProvider = useChatStore((s) => s.addCustomProvider);
+  const deleteProvider = useChatStore((s) => s.deleteProvider);
+
+  const [selectedId, setSelectedId] = useState<string>(providers[0]?.id ?? '');
+  const [showKey, setShowKey] = useState(false);
+  const [newModel, setNewModel] = useState('');
+  const [modelSearch, setModelSearch] = useState('');
+  const [fetching, setFetching] = useState(false);
+  const [testingConn, setTestingConn] = useState(false);
+  const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  // Provider rename state
+  const [editingProviderName, setEditingProviderName] = useState(false);
+  const [providerNameDraft, setProviderNameDraft] = useState('');
+
+  // Custom headers state
+  const [headersOpen, setHeadersOpen] = useState(false);
+  const [headersDraft, setHeadersDraft] = useState('');
+  const [headersErr, setHeadersErr] = useState<string | null>(null);
+
+  const vaultActive = useChatStore((s) => s.vaultActive);
+
+  // Model edit/rename & capability state
+  const [editingModelId, setEditingModelId] = useState<string | null>(null);
+  const [modelIdDraft, setModelIdDraft] = useState('');
+  const [modelAliasDraft, setModelAliasDraft] = useState('');
+  const [modelVisionDraft, setModelVisionDraft] = useState<'auto' | 'yes' | 'no'>('auto');
+  const [modelReasoningDraft, setModelReasoningDraft] = useState<'auto' | 'yes' | 'no'>('auto');
+
+  const selected = providers.find((p) => p.id === selectedId) ?? providers[0];
+
+  useEffect(() => {
+    setStatusMsg(null);
+    setShowKey(false);
+    setModelSearch('');
+    setEditingProviderName(false);
+    setEditingModelId(null);
+    setHeadersOpen(false);
+    setHeadersErr(null);
+    setHeadersDraft(
+      selected?.customHeaders && Object.keys(selected.customHeaders).length > 0
+        ? JSON.stringify(selected.customHeaders, null, 2)
+        : '',
+    );
+  }, [selectedId]);
+
+  const filteredModels = useMemo(() => {
+    if (!selected) return [];
+    const q = modelSearch.trim().toLowerCase();
+    if (!q) return selected.models;
+    return selected.models.filter((m) => {
+      const display = getModelDisplayName(selected, m).toLowerCase();
+      return m.toLowerCase().includes(q) || display.includes(q);
+    });
+  }, [selected, modelSearch]);
+
+  if (!selected) return null;
+
+  const getRequestOpts = () => ({
+    useLocalProxy: settings.useLocalProxy,
+    proxy: {
+      mode: settings.proxyMode ?? 'system',
+      url: settings.proxyUrl ?? '',
+      bypass: settings.proxyBypass ?? 'localhost,127.0.0.1,::1',
+    },
+  });
+
+  const commitProviderName = () => {
+    const trimmed = providerNameDraft.trim();
+    if (trimmed) updateProvider(selected.id, { name: trimmed });
+    setEditingProviderName(false);
+  };
+
+  const startEditModel = (modelId: string) => {
+    setEditingModelId(modelId);
+    setModelIdDraft(modelId);
+    setModelAliasDraft(selected.modelAliases?.[modelId] ?? '');
+    const cap = selected.modelCapabilities?.[modelId];
+    setModelVisionDraft(cap?.vision === true ? 'yes' : cap?.vision === false ? 'no' : 'auto');
+    setModelReasoningDraft(
+      cap?.reasoning === true ? 'yes' : cap?.reasoning === false ? 'no' : 'auto',
+    );
+  };
+
+  const commitEditModel = () => {
+    if (!editingModelId) return;
+    const nextId = modelIdDraft.trim() || editingModelId;
+    const nextAlias = modelAliasDraft.trim();
+    const dedupedModels = Array.from(
+      new Set(selected.models.map((m) => (m === editingModelId ? nextId : m))),
+    );
+    const nextAliases: Record<string, string> = { ...(selected.modelAliases ?? {}) };
+    if (nextId !== editingModelId) delete nextAliases[editingModelId];
+    if (nextAlias) nextAliases[nextId] = nextAlias;
+    else delete nextAliases[nextId];
+
+    const nextCaps = { ...(selected.modelCapabilities ?? {}) };
+    if (nextId !== editingModelId) delete nextCaps[editingModelId];
+    const capObj: { vision?: boolean; reasoning?: boolean } = {};
+    if (modelVisionDraft === 'yes') capObj.vision = true;
+    else if (modelVisionDraft === 'no') capObj.vision = false;
+    if (modelReasoningDraft === 'yes') capObj.reasoning = true;
+    else if (modelReasoningDraft === 'no') capObj.reasoning = false;
+    if (Object.keys(capObj).length > 0) nextCaps[nextId] = capObj;
+    else delete nextCaps[nextId];
+
+    updateProvider(selected.id, {
+      models: dedupedModels,
+      modelAliases: nextAliases,
+      modelCapabilities: nextCaps,
+    });
+    setEditingModelId(null);
+  };
+
+  const handleFetchModels = async () => {
+    setFetching(true);
+    setStatusMsg(null);
+    try {
+      const models = await fetchProviderModels(selected, getRequestOpts());
+      if (models.length === 0) {
+        setStatusMsg({ type: 'err', text: '接口返回成功，但模型列表为空。' });
+      } else {
+        const merged = Array.from(new Set([...selected.models, ...models]));
+        updateProvider(selected.id, { models: merged });
+        setStatusMsg({ type: 'ok', text: `已获取 ${models.length} 个模型（可用下方搜索快速筛选）` });
+      }
+    } catch (err) {
+      setStatusMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setFetching(false);
+    }
+  };
+
+  const handleTestConnection = async () => {
+    if (selected.models.length === 0) {
+      setStatusMsg({ type: 'err', text: '请先添加或获取至少一个模型再测试连接。' });
+      return;
+    }
+    setTestingConn(true);
+    setStatusMsg(null);
+    const targetModel =
+      settings.activeProviderId === selected.id && selected.models.includes(settings.activeModel)
+        ? settings.activeModel
+        : selected.models[0];
+    const res = await testProviderConnection(selected, targetModel, getRequestOpts());
+    setTestingConn(false);
+    setStatusMsg({
+      type: res.ok ? 'ok' : 'err',
+      text: res.ok ? `${targetModel} · ${res.message}` : `测试失败（${targetModel}）：${res.message}`,
+    });
+  };
+
+  const handleAddModel = () => {
+    const trimmed = newModel.trim();
+    if (!trimmed) return;
+    if (!selected.models.includes(trimmed)) {
+      updateProvider(selected.id, { models: [...selected.models, trimmed] });
+    }
+    setNewModel('');
+  };
+
+  return (
+    <div className="flex flex-col gap-4 lg:flex-row">
+      {/* Provider list */}
+      <div className="shrink-0 space-y-1 lg:w-48">
+        {providers.map((p) => {
+          const active = p.id === selected.id;
+          return (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => setSelectedId(p.id)}
+              className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs transition"
+              style={{
+                backgroundColor: active ? 'var(--bg-elevated)' : 'transparent',
+                color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+                fontWeight: active ? 600 : 400,
+              }}
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <ModelIcon name={p.id} fallbackName={p.name} size={18} />
+                <span className="truncate">{p.name}</span>
+              </span>
+              <span
+                className="h-2 w-2 shrink-0 rounded-full"
+                style={{
+                  backgroundColor: p.enabled ? '#22c55e' : 'var(--border-strong)',
+                }}
+                title={p.enabled ? '已启用' : '未启用'}
+              />
+            </button>
+          );
+        })}
+
+        <button
+          type="button"
+          onClick={() => {
+            const id = addCustomProvider();
+            setSelectedId(id);
+          }}
+          className="mt-2 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed px-3 py-2 text-xs transition hover:bg-[var(--bg-hover)]"
+          style={{
+            borderColor: 'var(--border-strong)',
+            color: 'var(--text-secondary)',
+          }}
+        >
+          <Plus className="h-3.5 w-3.5" />
+          <span>{t.addCustomProvider}</span>
+        </button>
+      </div>
+
+      {/* Selected provider editor */}
+      <div
+        className="flex-1 space-y-4 rounded-2xl border p-4"
+        style={{
+          backgroundColor: 'var(--bg-app)',
+          borderColor: 'var(--border-subtle)',
+        }}
+      >
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+            {editingProviderName ? (
+              <>
+                <input
+                  type="text"
+                  value={providerNameDraft}
+                  onChange={(e) => setProviderNameDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (isImeComposing(e)) return;
+                    if (e.key === 'Enter') commitProviderName();
+                    if (e.key === 'Escape') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setEditingProviderName(false);
+                    }
+                  }}
+                  autoFocus
+                  className="min-w-0 flex-1 rounded-lg border px-2.5 py-1 text-sm font-semibold outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--accent)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={commitProviderName}
+                  className="cursor-pointer rounded-lg p-1.5 text-emerald-500 transition hover:bg-emerald-500/10"
+                  title="保存名称"
+                >
+                  <Check className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingProviderName(false)}
+                  className="cursor-pointer rounded-lg p-1.5 transition hover:bg-[var(--bg-hover)]"
+                  style={{ color: 'var(--text-muted)' }}
+                  title="取消"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </>
+            ) : (
+              <>
+                <ModelIcon name={selected.id} fallbackName={selected.name} size={22} />
+                <span className="truncate text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  {selected.name}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProviderNameDraft(selected.name);
+                    setEditingProviderName(true);
+                  }}
+                  className="shrink-0 cursor-pointer rounded-lg p-1 transition hover:bg-[var(--bg-hover)]"
+                  style={{ color: 'var(--text-muted)' }}
+                  title="修改服务商名称"
+                  aria-label="修改服务商名称"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                </button>
+              </>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <label className="flex cursor-pointer items-center gap-2 text-xs">
+              <input
+                type="checkbox"
+                checked={selected.enabled}
+                onChange={(e) => updateProvider(selected.id, { enabled: e.target.checked })}
+                className="h-4 w-4 accent-[var(--accent)]"
+              />
+              <span>{t.enable}</span>
+            </label>
+            {selected.isCustom && (
+              <button
+                type="button"
+                onClick={() => {
+                  const fallback = providers.find((p) => p.id !== selected.id);
+                  deleteProvider(selected.id);
+                  if (fallback) setSelectedId(fallback.id);
+                }}
+                className="cursor-pointer rounded-lg p-1.5 text-red-500 transition hover:bg-red-500/10"
+                title="删除服务商"
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <label className="mb-1 block text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
+              {t.apiProtocol}
+            </label>
+            <Select<ApiProtocol>
+              ariaLabel="API 协议"
+              value={selected.protocol}
+              onChange={(protocol) => updateProvider(selected.id, { protocol })}
+              options={[
+                { value: 'openai', label: 'OpenAI 兼容（通用）' },
+                { value: 'anthropic', label: 'Anthropic (Claude)' },
+                { value: 'gemini', label: 'Google Gemini' },
+              ]}
+            />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
+              API 地址 (Base URL)
+            </label>
+            <input
+              type="text"
+              value={selected.baseUrl}
+              onChange={(e) => updateProvider(selected.id, { baseUrl: e.target.value })}
+              placeholder="https://api.deepseek.com/v1"
+              className="w-full rounded-xl border px-3 py-2 text-xs outline-none"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-strong)',
+                color: 'var(--text-primary)',
+              }}
+            />
+          </div>
+        </div>
+
+        <div>
+          <div className="mb-1 flex items-center justify-between text-[11px]">
+            <label className="font-medium" style={{ color: 'var(--text-muted)' }}>
+              {t.apiKeyLabel}
+            </label>
+            {vaultActive && (
+              <span
+                className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px]"
+                style={{
+                  backgroundColor: 'var(--accent-soft)',
+                  color: 'var(--accent)',
+                }}
+                title="使用浏览器 WebCrypto AES-GCM 256 本地加密存储，localStorage 中不保存明文密钥"
+              >
+                <ShieldCheck className="h-3 w-3" />
+                <span>已本地加密存储</span>
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              type={showKey ? 'text' : 'password'}
+              value={selected.apiKey}
+              onChange={(e) => {
+                const apiKey = e.target.value;
+                updateProvider(selected.id, {
+                  apiKey,
+                  enabled: apiKey.trim().length > 0 ? true : selected.enabled,
+                });
+              }}
+              placeholder="sk-..."
+              className="flex-1 rounded-xl border px-3 py-2 font-mono text-xs outline-none"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-strong)',
+                color: 'var(--text-primary)',
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => setShowKey((v) => !v)}
+              className="cursor-pointer rounded-xl border p-2 transition hover:bg-[var(--bg-hover)]"
+              style={{
+                borderColor: 'var(--border-strong)',
+                color: 'var(--text-secondary)',
+              }}
+              title={showKey ? '隐藏密钥' : '显示密钥'}
+            >
+              {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            </button>
+          </div>
+          {selected.enabled && !selected.apiKey.trim() && !/127\.0\.0\.1|localhost/i.test(selected.baseUrl) && (
+            <p className="mt-1 text-[10px] text-amber-600 dark:text-amber-400">
+              提示：此服务商已启用但 API Key 为空（本地 Ollama 可忽略）。
+            </p>
+          )}
+        </div>
+
+        {/* Optional collapsible custom HTTP headers (JSON) */}
+        <div className="border-t pt-2" style={{ borderColor: 'var(--border-subtle)' }}>
+          <button
+            type="button"
+            onClick={() => setHeadersOpen((v) => !v)}
+            className="cursor-pointer text-[11px] font-medium transition hover:opacity-80"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            {headersOpen ? '▾ 隐藏高级：自定义请求头' : '▸ 高级：自定义请求头（可选）'}
+            {selected.customHeaders && Object.keys(selected.customHeaders).length > 0 && (
+              <span className="ml-1.5 rounded px-1.5 py-0.5 text-[10px]" style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}>
+                {Object.keys(selected.customHeaders).length} 项
+              </span>
+            )}
+          </button>
+          {headersOpen && (
+            <div className="mt-2 space-y-1.5">
+              <textarea
+                rows={3}
+                value={headersDraft}
+                onChange={(e) => {
+                  setHeadersDraft(e.target.value);
+                  setHeadersErr(null);
+                }}
+                placeholder={'{\n  "X-Custom-Header": "value"\n}'}
+                className="w-full resize-y rounded-xl border px-3 py-2 font-mono text-[11px] outline-none"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: headersErr ? '#ef4444' : 'var(--border-strong)',
+                  color: 'var(--text-primary)',
+                }}
+              />
+              {headersErr && <div className="text-[10px] text-red-500">{headersErr}</div>}
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const trimmed = headersDraft.trim();
+                    if (!trimmed) {
+                      updateProvider(selected.id, { customHeaders: undefined });
+                      setHeadersErr(null);
+                      setStatusMsg({ type: 'ok', text: '已清空自定义请求头。' });
+                      return;
+                    }
+                    try {
+                      const parsed = JSON.parse(trimmed) as unknown;
+                      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+                        setHeadersErr('必须是 JSON 对象，例如 {"X-Foo": "bar"}');
+                        return;
+                      }
+                      const clean: Record<string, string> = {};
+                      for (const [k, v] of Object.entries(parsed)) {
+                        if (typeof v === 'string' && k.trim()) clean[k.trim()] = v;
+                      }
+                      updateProvider(selected.id, { customHeaders: clean });
+                      setHeadersErr(null);
+                      setStatusMsg({ type: 'ok', text: `已保存 ${Object.keys(clean).length} 个自定义请求头。` });
+                    } catch {
+                      setHeadersErr('JSON 格式不正确');
+                    }
+                  }}
+                  className="cursor-pointer rounded-lg border px-2.5 py-1 text-[11px] font-medium transition hover:bg-[var(--bg-hover)]"
+                  style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
+                >
+                  保存请求头
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Models section */}
+        <div className="space-y-2.5 pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-medium">
+              {t.modelList}（{selected.models.length}）
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void handleTestConnection()}
+                disabled={testingConn}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                style={{
+                  borderColor: 'var(--border-strong)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                {testingConn ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Activity className="h-3.5 w-3.5" />
+                )}
+                <span>{t.testConnection}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleFetchModels()}
+                disabled={fetching}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                style={{
+                  borderColor: 'var(--border-strong)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                {fetching ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-3.5 w-3.5" />
+                )}
+                <span>{t.fetchModels}</span>
+              </button>
+              {selected.models.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (window.confirm(`确定清空 ${selected.name} 下的全部模型吗？`)) {
+                      updateProvider(selected.id, {
+                        models: [],
+                        modelAliases: {},
+                        modelCapabilities: {},
+                      });
+                    }
+                  }}
+                  className="cursor-pointer rounded-lg border px-2 py-1 text-[11px] text-red-500 transition hover:bg-red-500/10"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                  title="清空模型列表"
+                >
+                  {t.clear}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {statusMsg && (
+            <div
+              className={`rounded-xl px-3 py-2 text-[11px] ${
+                statusMsg.type === 'ok'
+                  ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-300'
+                  : 'bg-red-500/10 text-red-600 dark:text-red-300'
+              }`}
+            >
+              {statusMsg.text}
+            </div>
+          )}
+
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <div className="flex flex-1 gap-2">
+              <input
+                type="text"
+                value={newModel}
+                onChange={(e) => setNewModel(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleAddModel();
+                }}
+                placeholder={t.addModelPlaceholder}
+                className="flex-1 rounded-xl border px-3 py-1.5 text-xs outline-none"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-strong)',
+                  color: 'var(--text-primary)',
+                }}
+              />
+              <button
+                type="button"
+                onClick={handleAddModel}
+                className="shrink-0 cursor-pointer rounded-xl px-3 py-1.5 text-xs font-medium text-white transition hover:opacity-90"
+                style={{ backgroundColor: 'var(--accent)' }}
+              >
+                {t.add}
+              </button>
+            </div>
+            {selected.models.length > 5 && (
+              <div
+                className="flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 sm:w-44"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                <Search className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                <input
+                  type="text"
+                  value={modelSearch}
+                  onChange={(e) => setModelSearch(e.target.value)}
+                  placeholder={t.filterModels}
+                  className="w-full bg-transparent text-xs outline-none"
+                  style={{ color: 'var(--text-primary)' }}
+                />
+              </div>
+            )}
+          </div>
+
+          <div className="max-h-56 space-y-1.5 overflow-y-auto pt-1">
+            {filteredModels.length === 0 ? (
+              <div
+                className="py-5 text-center text-xs"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                {modelSearch ? t.noMatchingModels : t.noModels}
+              </div>
+            ) : (
+              filteredModels.map((m) => {
+                const displayName = getModelDisplayName(selected, m);
+                const hasAlias = displayName !== m;
+                const isEditing = editingModelId === m;
+
+                if (isEditing) {
+                  return (
+                    <div
+                      key={m}
+                      className="space-y-2 rounded-xl border p-2.5"
+                      style={{
+                        backgroundColor: 'var(--bg-elevated)',
+                        borderColor: 'var(--accent)',
+                      }}
+                    >
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        <div>
+                          <label
+                            className="mb-0.5 block text-[10px]"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            {t.modelDisplayLabel}
+                          </label>
+                          <input
+                            type="text"
+                            value={modelAliasDraft}
+                            onChange={(e) => setModelAliasDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (isImeComposing(e)) return;
+                              if (e.key === 'Enter') commitEditModel();
+                              if (e.key === 'Escape') {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                setEditingModelId(null);
+                              }
+                            }}
+                            placeholder="例如：DeepSeek R1"
+                            autoFocus
+                            className="w-full rounded-lg border px-2.5 py-1 text-xs outline-none"
+                            style={{
+                              backgroundColor: 'var(--bg-surface)',
+                              borderColor: 'var(--border-strong)',
+                              color: 'var(--text-primary)',
+                            }}
+                          />
+                        </div>
+                        <div>
+                          <label
+                            className="mb-0.5 block text-[10px]"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            {t.modelIdLabel}
+                          </label>
+                          <input
+                            type="text"
+                            value={modelIdDraft}
+                            onChange={(e) => setModelIdDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (isImeComposing(e)) return;
+                              if (e.key === 'Enter') commitEditModel();
+                              if (e.key === 'Escape') {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                setEditingModelId(null);
+                              }
+                            }}
+                            className="w-full rounded-lg border px-2.5 py-1 font-mono text-xs outline-none"
+                            style={{
+                              backgroundColor: 'var(--bg-surface)',
+                              borderColor: 'var(--border-strong)',
+                              color: 'var(--text-primary)',
+                            }}
+                          />
+                        </div>
+                      </div>
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        <div>
+                          <label
+                            className="mb-0.5 block text-[10px]"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            支持看图（视觉）
+                          </label>
+                          <Select<'auto' | 'yes' | 'no'>
+                            size="sm"
+                            ariaLabel="支持看图"
+                            value={modelVisionDraft}
+                            onChange={setModelVisionDraft}
+                            options={[
+                              { value: 'auto', label: '自动判断' },
+                              { value: 'yes', label: '支持看图' },
+                              { value: 'no', label: '不支持看图' },
+                            ]}
+                          />
+                        </div>
+                        <div>
+                          <label
+                            className="mb-0.5 block text-[10px]"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            支持深度思考
+                          </label>
+                          <Select<'auto' | 'yes' | 'no'>
+                            size="sm"
+                            ariaLabel="支持深度思考"
+                            value={modelReasoningDraft}
+                            onChange={setModelReasoningDraft}
+                            options={[
+                              { value: 'auto', label: '自动判断' },
+                              { value: 'yes', label: '支持思考' },
+                              { value: 'no', label: '不支持思考' },
+                            ]}
+                          />
+                        </div>
+                      </div>
+                      <div className="flex justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setEditingModelId(null)}
+                          className="cursor-pointer rounded-lg px-2.5 py-1 text-[11px] transition hover:bg-[var(--bg-hover)]"
+                          style={{ color: 'var(--text-secondary)' }}
+                        >
+                          取消
+                        </button>
+                        <button
+                          type="button"
+                          onClick={commitEditModel}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium text-white transition hover:opacity-90"
+                          style={{ backgroundColor: 'var(--accent)' }}
+                        >
+                          <Check className="h-3 w-3" />
+                          <span>保存</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div
+                    key={m}
+                    className="flex items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-xs"
+                    style={{
+                      backgroundColor: 'var(--bg-elevated)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    <div className="flex min-w-0 flex-1 items-center gap-2.5 truncate">
+                      <ModelIcon name={m} fallbackName={selected.name} size={20} />
+                      <div className="min-w-0 flex-1 truncate">
+                        <span className="font-medium">{displayName}</span>
+                        {hasAlias && (
+                          <span
+                            className="ml-2 font-mono text-[10px]"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            {m}
+                          </span>
+                        )}
+                      </div>
+                      {(() => {
+                        const cap = selected.modelCapabilities?.[m];
+                        if (!cap) return null;
+                        return (
+                          <span className="flex shrink-0 items-center gap-1">
+                            {cap.vision !== undefined && (
+                              <span
+                                className={`inline-flex h-5 w-5 items-center justify-center rounded-md ${
+                                  cap.vision
+                                    ? 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-300'
+                                    : 'bg-zinc-500/15 text-zinc-400 line-through opacity-60'
+                                }`}
+                                title={cap.vision ? '已标记支持看图' : '已标记不支持看图'}
+                              >
+                                <Eye className="h-3 w-3" />
+                              </span>
+                            )}
+                            {cap.reasoning !== undefined && (
+                              <span
+                                className={`inline-flex h-5 w-5 items-center justify-center rounded-md ${
+                                  cap.reasoning
+                                    ? 'bg-violet-500/12 text-violet-600 dark:text-violet-300'
+                                    : 'bg-zinc-500/15 text-zinc-400 line-through opacity-60'
+                                }`}
+                                title={cap.reasoning ? '已标记支持深度思考' : '已标记不支持深度思考'}
+                              >
+                                <Brain className="h-3 w-3" />
+                              </span>
+                            )}
+                          </span>
+                        );
+                      })()}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => startEditModel(m)}
+                        className="cursor-pointer rounded-md p-1 opacity-70 transition hover:bg-[var(--bg-hover)] hover:opacity-100"
+                        style={{ color: 'var(--text-secondary)' }}
+                        title="修改名称或模型 ID"
+                        aria-label={`修改 ${displayName}`}
+                      >
+                        <Pencil className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextAliases = { ...(selected.modelAliases ?? {}) };
+                          delete nextAliases[m];
+                          const nextCaps = { ...(selected.modelCapabilities ?? {}) };
+                          delete nextCaps[m];
+                          updateProvider(selected.id, {
+                            models: selected.models.filter((item) => item !== m),
+                            modelAliases: nextAliases,
+                            modelCapabilities: nextCaps,
+                          });
+                        }}
+                        className="cursor-pointer rounded-md p-1 opacity-65 transition hover:bg-red-500/10 hover:text-red-500 hover:opacity-100"
+                        title="移除此模型"
+                        aria-label={`移除 ${displayName}`}
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AssistantsTab() {
+  const { t } = useI18n();
+  const assistants = useChatStore((s) => s.assistants);
+  const activeAssistantId = useChatStore((s) => s.settings.activeAssistantId);
+  const addAssistant = useChatStore((s) => s.addAssistant);
+  const updateAssistant = useChatStore((s) => s.updateAssistant);
+  const deleteAssistant = useChatStore((s) => s.deleteAssistant);
+  const updateSettings = useChatStore((s) => s.updateSettings);
+
+  const [selectedId, setSelectedId] = useState(assistants[0]?.id ?? '');
+  const [editingName, setEditingName] = useState(false);
+  const [nameDraft, setNameDraft] = useState('');
+  const selected = assistants.find((a) => a.id === selectedId) ?? assistants[0];
+
+  useEffect(() => {
+    setEditingName(false);
+  }, [selectedId]);
+
+  if (!selected) return null;
+
+  const isDefault = selected.id === activeAssistantId;
+
+  const commitName = () => {
+    if (nameDraft.trim()) updateAssistant(selected.id, { name: nameDraft.trim() });
+    setEditingName(false);
+  };
+
+  return (
+    <div className="flex flex-col gap-4 lg:flex-row">
+      <div className="shrink-0 space-y-1 lg:w-48">
+        {assistants.map((a) => {
+          const active = a.id === selected.id;
+          return (
+            <button
+              key={a.id}
+              type="button"
+              onClick={() => setSelectedId(a.id)}
+              className="w-full cursor-pointer overflow-hidden rounded-xl px-3 py-2 text-left text-xs transition"
+              style={{
+                backgroundColor: active ? 'var(--bg-elevated)' : 'transparent',
+                color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+                fontWeight: active ? 600 : 400,
+              }}
+            >
+              <div className="flex items-center gap-1.5">
+                <span className="truncate">{a.name}</span>
+                {a.id === activeAssistantId && (
+                  <span
+                    className="shrink-0 rounded px-1 py-0.5 text-[9px] font-medium"
+                    style={{
+                      backgroundColor: 'var(--accent-soft)',
+                      color: 'var(--accent)',
+                    }}
+                  >
+                    {t.defaultBadge}
+                  </span>
+                )}
+              </div>
+              <div className="mt-0.5 truncate pr-1 text-[10px] opacity-65">{a.description}</div>
+            </button>
+          );
+        })}
+
+        <button
+          type="button"
+          onClick={() => {
+            const id = addAssistant({
+              name: '新助手',
+              description: '自定义系统提示词',
+              systemPrompt: '你是一个有帮助的 AI 助手。',
+              temperature: 0.7,
+            });
+            setSelectedId(id);
+          }}
+          className="mt-2 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed px-3 py-2 text-xs transition hover:bg-[var(--bg-hover)]"
+          style={{
+            borderColor: 'var(--border-strong)',
+            color: 'var(--text-secondary)',
+          }}
+        >
+          <Plus className="h-3.5 w-3.5" />
+          <span>{t.newAssistant}</span>
+        </button>
+      </div>
+
+      <div
+        className="flex-1 space-y-3.5 rounded-2xl border p-4"
+        style={{
+          backgroundColor: 'var(--bg-app)',
+          borderColor: 'var(--border-subtle)',
+        }}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+            {editingName ? (
+              <>
+                <input
+                  type="text"
+                  value={nameDraft}
+                  onChange={(e) => setNameDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (isImeComposing(e)) return;
+                    if (e.key === 'Enter') commitName();
+                    if (e.key === 'Escape') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setEditingName(false);
+                    }
+                  }}
+                  autoFocus
+                  className="min-w-0 flex-1 rounded-lg border px-2.5 py-1 text-sm font-semibold outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--accent)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={commitName}
+                  className="cursor-pointer rounded-lg p-1.5 text-emerald-500 transition hover:bg-emerald-500/10"
+                  title="保存名称"
+                >
+                  <Check className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingName(false)}
+                  className="cursor-pointer rounded-lg p-1.5 transition hover:bg-[var(--bg-hover)]"
+                  style={{ color: 'var(--text-muted)' }}
+                  title="取消"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </>
+            ) : (
+              <>
+                <span
+                  className="inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md"
+                  style={{
+                    backgroundColor: 'var(--accent-soft)',
+                    color: 'var(--accent)',
+                  }}
+                >
+                  <Bot className="h-3.5 w-3.5" />
+                </span>
+                <span className="truncate text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  {selected.name}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNameDraft(selected.name);
+                    setEditingName(true);
+                  }}
+                  className="shrink-0 cursor-pointer rounded-lg p-1 transition hover:bg-[var(--bg-hover)]"
+                  style={{ color: 'var(--text-muted)' }}
+                  title="修改助手名称"
+                  aria-label="修改助手名称"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                </button>
+              </>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            {!isDefault && (
+              <button
+                type="button"
+                onClick={() => updateSettings({ activeAssistantId: selected.id })}
+                className="cursor-pointer rounded-lg border px-2.5 py-1 text-[11px] font-medium transition hover:bg-[var(--bg-hover)]"
+                style={{
+                  borderColor: 'var(--border-strong)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                {t.setDefault}
+              </button>
+            )}
+            {assistants.length > 1 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const fallback = assistants.find((a) => a.id !== selected.id);
+                  deleteAssistant(selected.id);
+                  if (fallback) setSelectedId(fallback.id);
+                }}
+                className="cursor-pointer rounded-lg p-1.5 text-red-500 transition hover:bg-red-500/10"
+                title="删除助手"
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div>
+          <label className="mb-1 block text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
+            {t.shortDesc}
+          </label>
+          <input
+            type="text"
+            value={selected.description}
+            onChange={(e) => updateAssistant(selected.id, { description: e.target.value })}
+            className="w-full rounded-xl border px-3 py-2 text-xs outline-none"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-strong)',
+              color: 'var(--text-primary)',
+            }}
+          />
+        </div>
+
+        <div>
+          <label className="mb-1 block text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
+            {t.systemPrompt}
+          </label>
+          <textarea
+            rows={5}
+            value={selected.systemPrompt}
+            onChange={(e) => updateAssistant(selected.id, { systemPrompt: e.target.value })}
+            className="w-full resize-y rounded-xl border px-3 py-2 text-xs leading-relaxed outline-none"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-strong)',
+              color: 'var(--text-primary)',
+            }}
+          />
+        </div>
+
+        <div>
+          <div className="mb-1 flex items-center justify-between text-[11px]">
+            <span className="font-medium" style={{ color: 'var(--text-muted)' }}>
+              {t.temperature}
+            </span>
+            <span className="font-mono">{selected.temperature.toFixed(1)}</span>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={2}
+            step={0.1}
+            value={selected.temperature}
+            onChange={(e) =>
+              updateAssistant(selected.id, { temperature: Number(e.target.value) })
+            }
+            className="w-full accent-[var(--accent)]"
+          />
+          <div className="mt-0.5 flex justify-between text-[10px]" style={{ color: 'var(--text-muted)' }}>
+            <span>{t.tempPrecise}</span>
+            <span>{t.tempBalanced}</span>
+            <span>{t.tempCreative}</span>
+          </div>
+        </div>
+
+        <div className="grid gap-3 border-t pt-3 sm:grid-cols-2" style={{ borderColor: 'var(--border-subtle)' }}>
+          <div>
+            <label className="mb-1 block text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
+              {t.topP}
+            </label>
+            <input
+              type="number"
+              min={0.05}
+              max={1}
+              step={0.05}
+              value={selected.topP ?? ''}
+              onChange={(e) =>
+                updateAssistant(selected.id, {
+                  topP: e.target.value === '' ? undefined : Math.min(1, Math.max(0.05, Number(e.target.value))),
+                })
+              }
+              placeholder="例如 0.9"
+              className="w-full rounded-xl border px-3 py-1.5 text-xs outline-none"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-strong)',
+                color: 'var(--text-primary)',
+              }}
+            />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
+              {t.maxTokens}
+            </label>
+            <input
+              type="number"
+              min={64}
+              max={65536}
+              step={256}
+              value={selected.maxTokens ?? ''}
+              onChange={(e) =>
+                updateAssistant(selected.id, {
+                  maxTokens: e.target.value === '' ? undefined : Math.max(64, Number(e.target.value)),
+                })
+              }
+              placeholder="例如 4096"
+              className="w-full rounded-xl border px-3 py-1.5 text-xs outline-none"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-strong)',
+                color: 'var(--text-primary)',
+              }}
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AppearanceTab() {
+  const { t } = useI18n();
+  const settings = useChatStore((s) => s.settings);
+  const updateSettings = useChatStore((s) => s.updateSettings);
+  const accentKeys = Object.keys(ACCENT_PALETTES) as AccentColor[];
+
+  return (
+    <div className="max-w-xl space-y-5">
+      <section className="space-y-3">
+        <h3
+          className="text-xs font-semibold uppercase tracking-wide"
+          style={{ color: 'var(--text-muted)' }}
+        >
+          {t.secThemeLayout}
+        </h3>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <label className="mb-1 block text-xs" style={{ color: 'var(--text-secondary)' }}>
+              {t.themeMode}
+            </label>
+            <Select<ThemeMode>
+              ariaLabel={t.themeMode}
+              value={settings.theme}
+              onChange={(theme) => updateSettings({ theme })}
+              options={[
+                { value: 'system', label: t.themeSystem },
+                { value: 'light', label: t.themeLight },
+                { value: 'dark', label: t.themeDark },
+              ]}
+            />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs" style={{ color: 'var(--text-secondary)' }}>
+              {t.fontSize}
+            </label>
+            <Select<FontSize>
+              ariaLabel={t.fontSize}
+              value={settings.fontSize}
+              onChange={(fontSize) => updateSettings({ fontSize })}
+              options={[
+                { value: 'sm', label: t.fontSmall },
+                { value: 'base', label: t.fontBase },
+                { value: 'lg', label: t.fontLarge },
+              ]}
+            />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs" style={{ color: 'var(--text-secondary)' }}>
+              {t.chatWidth}
+            </label>
+            <Select<ChatWidth>
+              ariaLabel={t.chatWidth}
+              value={settings.chatWidth ?? 'normal'}
+              onChange={(chatWidth) => updateSettings({ chatWidth })}
+              options={[
+                { value: 'normal', label: t.widthNormal },
+                { value: 'wide', label: t.widthWide },
+              ]}
+            />
+          </div>
+        </div>
+
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          <div>
+            <div className="text-xs font-medium">{t.accentColor}</div>
+            <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              {t.accentColorDesc}
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {accentKeys.map((key) => {
+              const p = ACCENT_PALETTES[key];
+              const active = (settings.accentColor ?? 'nori') === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => updateSettings({ accentColor: key })}
+                  className="flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] transition"
+                  style={{
+                    borderColor: active ? p.swatch : 'var(--border-subtle)',
+                    backgroundColor: active ? 'var(--bg-elevated)' : 'transparent',
+                    color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+                  }}
+                  title={p.label}
+                >
+                  <span
+                    className="h-3 w-3 rounded-full"
+                    style={{ backgroundColor: p.swatch }}
+                  />
+                  <span>{p.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      <section className="space-y-2.5 border-t pt-4" style={{ borderColor: 'var(--border-subtle)' }}>
+        <h3
+          className="text-xs font-semibold uppercase tracking-wide"
+          style={{ color: 'var(--text-muted)' }}
+        >
+          {t.secMessageDisplay}
+        </h3>
+        <ToggleRow
+          title={t.expandReasoning}
+          description={t.expandReasoningDesc}
+          checked={Boolean(settings.expandReasoningByDefault)}
+          onChange={(expandReasoningByDefault) => updateSettings({ expandReasoningByDefault })}
+        />
+        <ToggleRow
+          title={t.showMessageMeta}
+          description={t.showMessageMetaDesc}
+          checked={settings.showMessageMeta ?? true}
+          onChange={(showMessageMeta) => updateSettings({ showMessageMeta })}
+        />
+        <ToggleRow
+          title={t.codeWrap}
+          description={t.codeWrapDesc}
+          checked={Boolean(settings.codeWrap)}
+          onChange={(codeWrap) => updateSettings({ codeWrap })}
+        />
+        <ToggleRow
+          title="保留单次换行"
+          description="开启后 AI 回复里的单个换行也会直接换行（更适合中文对话、诗歌与清单）"
+          checked={settings.preserveLineBreaks ?? true}
+          onChange={(preserveLineBreaks) => updateSettings({ preserveLineBreaks })}
+        />
+      </section>
+    </div>
+  );
+}
+
+function ProxyTab() {
+  const { t } = useI18n();
+  const settings = useChatStore((s) => s.settings);
+  const updateSettings = useChatStore((s) => s.updateSettings);
+
+  const [proxyDetected, setProxyDetected] = useState<boolean | null>(null);
+  const [proxyStatus, setProxyStatus] = useState<LocalProxyStatus | null>(null);
+  const [testingProxy, setTestingProxy] = useState(false);
+  const [proxyTestMsg, setProxyTestMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const refreshSystemProxy = async (force = false) => {
+    const status = await fetchLocalProxyStatus(force);
+    setProxyStatus(status);
+  };
+
+  useEffect(() => {
+    void isLocalProxyAvailable().then((ok) => {
+      setProxyDetected(ok);
+      if (ok) void refreshSystemProxy(false);
+    });
+  }, []);
+
+  const handleTestProxy = async () => {
+    setTestingProxy(true);
+    setProxyTestMsg(null);
+    const res = await testProxyConnection({
+      mode: settings.proxyMode ?? 'system',
+      url: settings.proxyUrl ?? '',
+      bypass: settings.proxyBypass ?? 'localhost,127.0.0.1,::1',
+    });
+    setTestingProxy(false);
+    if (res.ok) {
+      const via = res.effectiveProxy ? `经由 ${res.effectiveProxy}` : '直连';
+      setProxyTestMsg({
+        type: 'ok',
+        text: `连接成功（${via}，HTTP ${res.status}，耗时 ${res.latencyMs}ms）`,
+      });
+    } else {
+      setProxyTestMsg({
+        type: 'err',
+        text: `测试失败：${res.error || '无法连接'}`,
+      });
+    }
+  };
+
+  return (
+    <div className="max-w-xl space-y-5">
+      <section className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h3
+            className="text-xs font-semibold uppercase tracking-wide"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            {t.secLocalProxy}
+          </h3>
+          {proxyDetected && (
+            <button
+              type="button"
+              onClick={() => void handleTestProxy()}
+              disabled={testingProxy || !settings.useLocalProxy}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition hover:bg-[var(--bg-hover)] disabled:opacity-50"
+              style={{ borderColor: 'var(--border-strong)' }}
+            >
+              {testingProxy ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5" />
+              )}
+              <span>{t.testConnectivity}</span>
+            </button>
+          )}
+        </div>
+
+        <label
+          className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border p-3.5"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          <div>
+            <div className="flex items-center gap-2 text-xs font-medium">
+              <span>{t.enableLocalForward}</span>
+              {proxyDetected !== null && (
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] ${
+                    proxyDetected
+                      ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-300'
+                      : 'bg-zinc-500/15 text-zinc-500'
+                  }`}
+                >
+                  {proxyDetected ? t.proxyAvailable : t.proxyStaticMode}
+                </span>
+              )}
+            </div>
+            <div className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              {t.enableLocalForwardDesc}
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={settings.useLocalProxy}
+            onChange={(e) => updateSettings({ useLocalProxy: e.target.checked })}
+            className="h-4 w-4 shrink-0 accent-[var(--accent)]"
+          />
+        </label>
+
+        <div className="space-y-3 rounded-2xl border p-4" style={{ borderColor: 'var(--border-subtle)' }}>
+          <div>
+            <label className="mb-1 block text-xs" style={{ color: 'var(--text-secondary)' }}>
+              {t.proxyMode}
+            </label>
+            <Select<ProxyMode>
+              ariaLabel={t.proxyMode}
+              value={settings.proxyMode ?? 'system'}
+              onChange={(proxyMode) => {
+                updateSettings({ proxyMode });
+                setProxyTestMsg(null);
+              }}
+              options={[
+                { value: 'system', label: t.proxySystem },
+                { value: 'custom', label: t.proxyCustom },
+                { value: 'none', label: t.proxyNone },
+              ]}
+            />
+          </div>
+
+          {(settings.proxyMode ?? 'system') === 'system' && (
+            <div
+              className="flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-[11px]"
+              style={{
+                backgroundColor: 'var(--bg-elevated)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <span className="truncate">
+                {proxyStatus?.systemProxy
+                  ? `已检测到系统代理：${proxyStatus.systemProxy}（${
+                      proxyStatus.source === 'windows-registry' ? 'Windows 系统设置' : '环境变量'
+                    }）`
+                  : proxyDetected === false
+                    ? '当前为纯静态模式，无法读取系统代理'
+                    : '未检测到启用的系统代理，将直连请求'}
+              </span>
+              {proxyDetected && (
+                <button
+                  type="button"
+                  onClick={() => void refreshSystemProxy(true)}
+                  className="shrink-0 cursor-pointer rounded px-1.5 py-0.5 text-[11px] font-medium transition hover:bg-[var(--bg-hover)]"
+                  style={{ color: 'var(--accent)' }}
+                >
+                  {t.redetect}
+                </button>
+              )}
+            </div>
+          )}
+
+          {(settings.proxyMode ?? 'system') === 'custom' && (
+            <div>
+              <label className="mb-1 block text-xs" style={{ color: 'var(--text-secondary)' }}>
+                {t.proxyAddress}
+              </label>
+              <input
+                type="text"
+                value={settings.proxyUrl ?? ''}
+                onChange={(e) => updateSettings({ proxyUrl: e.target.value })}
+                placeholder="例如：http://127.0.0.1:7890 或 socks5://127.0.0.1:7890"
+                className="w-full rounded-xl border px-3 py-2 font-mono text-xs outline-none"
+                style={{
+                  backgroundColor: 'var(--bg-app)',
+                  borderColor: 'var(--border-strong)',
+                  color: 'var(--text-primary)',
+                }}
+              />
+            </div>
+          )}
+
+          {(settings.proxyMode ?? 'system') !== 'none' && (
+            <div>
+              <label className="mb-1 block text-xs" style={{ color: 'var(--text-secondary)' }}>
+                {t.proxyBypass}
+              </label>
+              <input
+                type="text"
+                value={settings.proxyBypass ?? 'localhost,127.0.0.1,::1'}
+                onChange={(e) => updateSettings({ proxyBypass: e.target.value })}
+                placeholder="localhost,127.0.0.1,::1"
+                className="w-full rounded-xl border px-3 py-2 font-mono text-xs outline-none"
+                style={{
+                  backgroundColor: 'var(--bg-app)',
+                  borderColor: 'var(--border-strong)',
+                  color: 'var(--text-primary)',
+                }}
+              />
+            </div>
+          )}
+
+          {proxyTestMsg && (
+            <div
+              className={`rounded-xl px-3 py-2 text-[11px] ${
+                proxyTestMsg.type === 'ok'
+                  ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-300'
+                  : 'bg-red-500/10 text-red-600 dark:text-red-300'
+              }`}
+            >
+              {proxyTestMsg.text}
+            </div>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function GeneralTab() {
+  const { t } = useI18n();
+  const settings = useChatStore((s) => s.settings);
+  const conversations = useChatStore((s) => s.conversations);
+  const providers = useChatStore((s) => s.providers);
+  const updateSettings = useChatStore((s) => s.updateSettings);
+  const resetSettingsKeepData = useChatStore((s) => s.resetSettingsKeepData);
+  const buildBackup = useChatStore((s) => s.buildBackup);
+  const restoreBackup = useChatStore((s) => s.restoreBackup);
+  const clearAllConversations = useChatStore((s) => s.clearAllConversations);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [exportIncludeKeys, setExportIncludeKeys] = useState(false);
+  const [mediaBytes, setMediaBytes] = useState(0);
+
+  useEffect(() => {
+    void getTotalImageStorageBytes().then(setMediaBytes);
+  }, [conversations]);
+
+  const stats = useMemo(() => {
+    const messageCount = conversations.reduce((sum, c) => sum + c.messages.length, 0);
+    const enabledProviders = providers.filter((p) => p.enabled).length;
+    let totalBytes = mediaBytes;
+    try {
+      totalBytes += new Blob([
+        window.localStorage.getItem('noriless-storage-v1') || '',
+      ]).size;
+    } catch {
+      // ignore
+    }
+    const sizeText =
+      totalBytes > 1024 * 1024
+        ? `${(totalBytes / 1024 / 1024).toFixed(2)} MB`
+        : `${Math.max(1, Math.round(totalBytes / 1024))} KB`;
+    return {
+      conversations: conversations.length,
+      messages: messageCount,
+      enabledProviders,
+      sizeText,
+    };
+  }, [conversations, providers, mediaBytes]);
+
+  const handleImport = async (file: File) => {
+    try {
+      const raw = await file.text();
+      const backup = parseBackupFile(raw);
+      const hasBackupKeys = backup.providers.some((p) => p.apiKey && p.apiKey.trim());
+      const ok = window.confirm(
+        `确认导入此备份？\n\n内含 ${backup.conversations.length} 个对话、${backup.providers.length} 个服务商、${backup.assistants.length} 个助手。\n当前进行的回复将被中止，现有对话列表会被备份内容替换。${
+          !hasBackupKeys ? '\n（此备份不含 API Key，将自动保留你当前已保存的密钥）' : ''
+        }`,
+      );
+      if (!ok) return;
+      restoreBackup(backup, { keepExistingKeys: true });
+      setNotice({ type: 'ok', text: `已恢复 ${backup.conversations.length} 个对话与配置！` });
+    } catch (err) {
+      setNotice({ type: 'err', text: err instanceof Error ? err.message : String(err) });
+    }
+  };
+
+  return (
+    <div className="max-w-xl space-y-5">
+      {/* Interaction preferences */}
+      <section className="space-y-3">
+        <h3 className="text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
+          {t.secChatBehavior}
+        </h3>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <label className="mb-1 block text-xs" style={{ color: 'var(--text-secondary)' }}>
+              {t.language}
+            </label>
+            <Select<LanguageMode>
+              ariaLabel={t.language}
+              value={settings.language ?? 'zh-CN'}
+              onChange={(language) => updateSettings({ language })}
+              options={LANGUAGE_OPTIONS}
+            />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs" style={{ color: 'var(--text-secondary)' }}>
+              {t.sendShortcut}
+            </label>
+            <Select<SendShortcut>
+              ariaLabel={t.sendShortcut}
+              value={settings.sendShortcut}
+              onChange={(sendShortcut) => updateSettings({ sendShortcut })}
+              options={[
+                { value: 'enter', label: t.shortcutEnterOption },
+                { value: 'ctrl-enter', label: t.shortcutCtrlEnterOption },
+              ]}
+            />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs" style={{ color: 'var(--text-secondary)' }}>
+              {t.maxContext}
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={200}
+              value={settings.maxContextMessages}
+              onChange={(e) =>
+                updateSettings({ maxContextMessages: Math.max(0, Number(e.target.value) || 0) })
+              }
+              className="w-full rounded-xl border px-3 py-2 text-xs outline-none"
+              style={{
+                backgroundColor: 'var(--bg-app)',
+                borderColor: 'var(--border-strong)',
+                color: 'var(--text-primary)',
+              }}
+            />
+          </div>
+        </div>
+
+        <ToggleRow
+          title={t.autoTitle}
+          description={t.autoTitleDesc}
+          checked={settings.autoTitle}
+          onChange={(autoTitle) => updateSettings({ autoTitle })}
+        />
+      </section>
+
+      {/* Completion Sound */}
+      <section className="space-y-3 border-t pt-4" style={{ borderColor: 'var(--border-subtle)' }}>
+        <div className="flex items-center justify-between">
+          <h3 className="text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
+            完成提示音
+          </h3>
+          <button
+            type="button"
+            onClick={() =>
+              playCompletionSound(
+                settings.soundStyle ?? 'dew',
+                settings.soundVolume ?? 0.35,
+              )
+            }
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition hover:bg-[var(--bg-hover)]"
+            style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
+          >
+            <Volume2 className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
+            <span>试听</span>
+          </button>
+        </div>
+
+        <ToggleRow
+          title="回复完成时播放轻柔提示音"
+          description="依据 NoriLess 风格纯本地合成，无需下载音频，轻盈不打扰"
+          checked={settings.soundEnabled ?? true}
+          onChange={(soundEnabled) => updateSettings({ soundEnabled })}
+        />
+
+        <div
+          className="space-y-3 rounded-2xl border p-3.5 transition"
+          style={{
+            borderColor: 'var(--border-subtle)',
+            opacity: (settings.soundEnabled ?? true) ? 1 : 0.55,
+          }}
+        >
+          <div>
+            <div className="mb-2 text-xs" style={{ color: 'var(--text-secondary)' }}>
+              音色风格（点击即可试听）
+            </div>
+            <div className="grid gap-1.5 sm:grid-cols-2">
+              {SOUND_OPTIONS.map((opt) => {
+                const active = (settings.soundStyle ?? 'dew') === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => {
+                      updateSettings({ soundStyle: opt.value });
+                      playCompletionSound(opt.value, settings.soundVolume ?? 0.35);
+                    }}
+                    className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left transition hover:bg-[var(--bg-hover)]"
+                    style={{
+                      borderColor: active ? 'var(--accent)' : 'var(--border-subtle)',
+                      backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-app)',
+                    }}
+                  >
+                    <div className="min-w-0">
+                      <div
+                        className="text-xs font-medium"
+                        style={{ color: active ? 'var(--accent)' : 'var(--text-primary)' }}
+                      >
+                        {opt.label}
+                      </div>
+                      <div className="truncate text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                        {opt.desc}
+                      </div>
+                    </div>
+                    <Volume2
+                      className="h-3.5 w-3.5 shrink-0"
+                      style={{ color: active ? 'var(--accent)' : 'var(--text-muted)', opacity: active ? 1 : 0.55 }}
+                    />
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="pt-1">
+            <div className="mb-1 flex items-center justify-between text-xs">
+              <span style={{ color: 'var(--text-secondary)' }}>音量</span>
+              <span className="font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                {Math.round((settings.soundVolume ?? 0.35) * 100)}%
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0.05}
+              max={1}
+              step={0.05}
+              disabled={!(settings.soundEnabled ?? true)}
+              value={settings.soundVolume ?? 0.35}
+              onChange={(e) => updateSettings({ soundVolume: Number(e.target.value) })}
+              className="w-full accent-[var(--accent)]"
+            />
+          </div>
+
+          <ToggleRow
+            title="仅在窗口不在前台时响铃"
+            description="切换到其他标签页或软件时才提醒，当前正在聊天时保持安静"
+            checked={Boolean(settings.soundOnlyInBackground)}
+            onChange={(soundOnlyInBackground) => updateSettings({ soundOnlyInBackground })}
+          />
+        </div>
+      </section>
+
+      {/* Data & Backup */}
+      <section className="space-y-3 border-t pt-4" style={{ borderColor: 'var(--border-subtle)' }}>
+        <h3 className="text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
+          {t.secDataBackup}
+        </h3>
+
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {[
+            { label: t.statChats, value: stats.conversations },
+            { label: t.statMessages, value: stats.messages },
+            { label: t.statProviders, value: stats.enabledProviders },
+            { label: t.statStorage, value: stats.sizeText },
+          ].map((item) => (
+            <div
+              key={item.label}
+              className="rounded-xl border px-3 py-2.5 text-center"
+              style={{
+                backgroundColor: 'var(--bg-elevated)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              <div className="text-sm font-semibold">{item.value}</div>
+              <div className="mt-0.5 text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                {item.label}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {notice && (
+          <div
+            className={`flex items-center gap-2 rounded-xl px-3 py-2 text-xs ${
+              notice.type === 'ok'
+                ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-300'
+                : 'bg-red-500/10 text-red-600 dark:text-red-300'
+            }`}
+          >
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <span>{notice.text}</span>
+          </div>
+        )}
+
+        <label
+          className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border px-3 py-2 text-xs"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          <span>导出备份时包含 API Key（默认关闭以防密钥泄露）</span>
+          <input
+            type="checkbox"
+            checked={exportIncludeKeys}
+            onChange={(e) => setExportIncludeKeys(e.target.checked)}
+            className="h-4 w-4 shrink-0 accent-[var(--accent)]"
+          />
+        </label>
+
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              if (
+                exportIncludeKeys &&
+                !window.confirm('导出的 JSON 备份将包含明文 API Key，请勿发送给他人或上传到网盘。确定继续？')
+              ) {
+                return;
+              }
+              exportFullBackup(buildBackup(), { includeApiKeys: exportIncludeKeys });
+              setNotice({
+                type: 'ok',
+                text: exportIncludeKeys
+                  ? '备份已导出（含 API Key，请妥善保管）。'
+                  : '备份已导出（已自动剥离 API Key，可安心保存）。',
+              });
+            }}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-medium transition hover:bg-[var(--bg-hover)]"
+            style={{ borderColor: 'var(--border-strong)' }}
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>{t.exportAll}</span>
+          </button>
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="application/json"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) void handleImport(file);
+              e.target.value = '';
+            }}
+          />
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-medium transition hover:bg-[var(--bg-hover)]"
+            style={{ borderColor: 'var(--border-strong)' }}
+          >
+            <Upload className="h-3.5 w-3.5" />
+            <span>{t.importBackup}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (window.confirm(t.confirmResetDefaults)) {
+                resetSettingsKeepData();
+                setNotice({ type: 'ok', text: t.resetDefaults });
+              }
+            }}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-medium transition hover:bg-[var(--bg-hover)]"
+            style={{ borderColor: 'var(--border-strong)', color: 'var(--text-secondary)' }}
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span>{t.resetDefaults}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (window.confirm(t.confirmClearAll)) {
+                clearAllConversations();
+                setNotice({ type: 'ok', text: t.clearAllChats });
+              }
+            }}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-red-500/30 px-3.5 py-2 text-xs font-medium text-red-500 transition hover:bg-red-500/10"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            <span>{t.clearAllChats}</span>
+          </button>
+        </div>
+
+        <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+          {t.localOnlyNote} 「{t.resetDefaults}」不会清除你已添加的服务商、模型、API Key 或历史对话。
+        </p>
+      </section>
+    </div>
+  );
+}
+
+function AboutTab() {
+  const { t } = useI18n();
+  const settings = useChatStore((s) => s.settings);
+  const updateSettings = useChatStore((s) => s.updateSettings);
+
+  const [checking, setChecking] = useState(false);
+  const [result, setResult] = useState<{
+    status: 'up-to-date' | 'update-available' | 'error';
+    latestVersion?: string;
+    releaseUrl?: string;
+    releaseNotes?: string;
+    publishedAt?: string;
+    message?: string;
+  } | null>(null);
+
+  const handleCheckUpdate = async () => {
+    if (!settings.githubRepo?.trim()) {
+      setResult({
+        status: 'error',
+        message: '请先填入你的 GitHub 仓库（例如 用户名/NoriLess），发布到 GitHub 后即可一键检查更新。',
+      });
+      return;
+    }
+    setChecking(true);
+    setResult(null);
+    const res = await checkGithubUpdate(settings.githubRepo, APP_VERSION, {
+      useLocalProxy: settings.useLocalProxy,
+      proxy: {
+        mode: settings.proxyMode ?? 'system',
+        url: settings.proxyUrl ?? '',
+        bypass: settings.proxyBypass ?? 'localhost,127.0.0.1,::1',
+      },
+    });
+    setChecking(false);
+    setResult(res);
+  };
+
+  return (
+    <div className="max-w-xl space-y-5">
+      {/* Brand card */}
+      <div
+        className="flex flex-col items-center rounded-2xl border px-6 py-7 text-center"
+        style={{
+          backgroundColor: 'var(--bg-elevated)',
+          borderColor: 'var(--border-subtle)',
+        }}
+      >
+        <img
+          src="/noriless-logo.png"
+          alt="NoriLess"
+          className="h-[72px] w-[72px] rounded-[22%] object-cover shadow-md"
+        />
+        <h3 className="mt-3 text-lg font-semibold tracking-tight">NoriLess</h3>
+        <div className="mt-1 flex items-center gap-2 text-xs" style={{ color: 'var(--text-muted)' }}>
+          <span
+            className="rounded-full px-2 py-0.5 font-mono text-[11px]"
+            style={{
+              backgroundColor: 'var(--accent-soft)',
+              color: 'var(--accent)',
+            }}
+          >
+            v{APP_VERSION}
+          </span>
+          <span>{t.appSlogan.replace(/[。.]$/, '')}</span>
+        </div>
+        <p className="mt-3 max-w-sm text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+          {t.aboutDesc}
+        </p>
+      </div>
+
+      {/* Check for updates */}
+      <section className="space-y-3">
+        <h3 className="text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
+          {t.secUpdate}
+        </h3>
+        <div className="space-y-3 rounded-2xl border p-4" style={{ borderColor: 'var(--border-subtle)' }}>
+          <div>
+            <label className="mb-1 block text-xs" style={{ color: 'var(--text-secondary)' }}>
+              {t.githubRepoLabel}
+            </label>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <input
+                type="text"
+                value={settings.githubRepo ?? ''}
+                onChange={(e) => updateSettings({ githubRepo: e.target.value })}
+                placeholder="例如：你的用户名/NoriLess"
+                className="flex-1 rounded-xl border px-3 py-2 font-mono text-xs outline-none"
+                style={{
+                  backgroundColor: 'var(--bg-app)',
+                  borderColor: 'var(--border-strong)',
+                  color: 'var(--text-primary)',
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => void handleCheckUpdate()}
+                disabled={checking}
+                className="inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-medium text-white transition hover:opacity-90 disabled:opacity-50"
+                style={{ backgroundColor: 'var(--accent)' }}
+              >
+                {checking ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-3.5 w-3.5" />
+                )}
+                <span>{t.checkUpdate}</span>
+              </button>
+            </div>
+          </div>
+
+          {result && (
+            <div
+              className={`space-y-2 rounded-xl px-3.5 py-2.5 text-xs ${
+                result.status === 'error'
+                  ? 'bg-red-500/10 text-red-600 dark:text-red-300'
+                  : result.status === 'update-available'
+                    ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                    : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-300'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 font-medium">
+                <span>
+                  {result.status === 'up-to-date' &&
+                    `${t.upToDate} (v${APP_VERSION})`}
+                  {result.status === 'update-available' &&
+                    `${t.updateFound}${result.latestVersion}`}
+                  {result.status === 'error' && result.message}
+                </span>
+                {result.releaseUrl && /^https:\/\//i.test(result.releaseUrl) && (
+                  <a
+                    href={result.releaseUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 underline"
+                  >
+                    <span>{t.viewRelease}</span>
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                )}
+              </div>
+              {result.status === 'update-available' && result.releaseNotes && (
+                <div className="max-h-36 overflow-y-auto whitespace-pre-wrap border-t border-current/15 pt-2 text-[11px] opacity-90">
+                  {result.releaseNotes.slice(0, 600)}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+            <span>{t.updateProxyNote}</span>
+            {settings.githubRepo?.trim() && /^[\w.-]+\/[\w.-]+$/.test(settings.githubRepo.trim()) && (
+              <a
+                href={`https://github.com/${settings.githubRepo.trim()}/releases`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex shrink-0 items-center gap-1 underline hover:opacity-80"
+                style={{ color: 'var(--accent)' }}
+              >
+                <span>历史版本 / 回退</span>
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* Shortcuts */}
+      <section className="space-y-2.5">
+        <h3 className="text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
+          {t.secShortcuts}
+        </h3>
+        <div
+          className="divide-y rounded-2xl border text-xs"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          {[
+            { label: t.scSend, key: settings.sendShortcut === 'enter' ? 'Enter' : 'Ctrl + Enter' },
+            { label: t.scNewline, key: settings.sendShortcut === 'enter' ? 'Shift + Enter' : 'Enter' },
+            { label: t.scPasteImage, key: 'Ctrl + V' },
+            { label: t.newChat, key: 'Ctrl + K' },
+            { label: t.searchChats.replace(/\.+$/, ''), key: 'Ctrl + /' },
+            { label: '搜索当前对话', key: 'Ctrl + F' },
+            { label: t.settingsTitle, key: 'Ctrl + ,' },
+            { label: '停止生成（防误触）', key: '双击 Esc' },
+            { label: t.scEscape, key: 'Escape' },
+          ].map((item) => (
+            <div
+              key={item.label}
+              className="flex items-center justify-between px-4 py-2.5"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              <span style={{ color: 'var(--text-secondary)' }}>{item.label}</span>
+              <kbd
+                className="rounded-md border px-2 py-0.5 font-mono text-[11px]"
+                style={{
+                  backgroundColor: 'var(--bg-elevated)',
+                  borderColor: 'var(--border-strong)',
+                }}
+              >
+                {item.key}
+              </kbd>
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function PrivacyTab() {
+  const settings = useChatStore((s) => s.settings);
+  const updateSettings = useChatStore((s) => s.updateSettings);
+  const privacy = { ...DEFAULT_SETTINGS.privacy, ...(settings.privacy ?? {}) };
+
+  const [sampleText, setSampleText] = useState(
+    '用户 550e8400-e29b-41d4-a716-446655440000，邮箱 alice@company.com，手机 13812345678，服务器 192.168.10.25，密钥 sk-proj-1234567890abcdefghijklmnop，地址：北京市朝阳区建国路88号SOHO现代城A座1201室',
+  );
+
+  const patchPrivacy = (patch: Partial<typeof privacy>) => {
+    updateSettings({ privacy: { ...privacy, ...patch } });
+  };
+
+  const preview = useMemo(() => {
+    const ctx = createRedactionContext();
+    const redacted = redactText(sampleText, privacy, ctx);
+    return { redacted, total: ctx.total, counts: ctx.counts };
+  }, [sampleText, privacy]);
+
+  const countEntries = Object.entries(preview.counts);
+
+  return (
+    <div className="max-w-xl space-y-5">
+      <section className="space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
+            本地隐私脱敏（参考 magpie 架构）
+          </h3>
+          <span
+            className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium"
+            style={{
+              backgroundColor: privacy.enabled ? 'var(--accent-soft)' : 'var(--bg-elevated)',
+              color: privacy.enabled ? 'var(--accent)' : 'var(--text-muted)',
+            }}
+          >
+            <ShieldCheck className="h-3 w-3" />
+            <span>{privacy.enabled ? '防护中' : '已关闭'}</span>
+          </span>
+        </div>
+
+        <ToggleRow
+          title="启用本地隐私脱敏"
+          description="发往模型厂商前，在本地自动遮蔽敏感信息，厂商永远看不到原文（含文本附件）"
+          checked={privacy.enabled}
+          onChange={(enabled) => patchPrivacy({ enabled })}
+        />
+
+        <ToggleRow
+          title="强力防护（宽松匹配，推荐）"
+          description="宁可多护不错漏：额外遮蔽 10 位以上纯数字、无前缀随机长密钥、未过校验位的证件/卡号，以及 QQ/验证码/学号/工号"
+          checked={privacy.strictMode}
+          onChange={(strictMode) => patchPrivacy({ strictMode })}
+        />
+
+        <ToggleRow
+          title="仿形脱敏（密钥保持原格式）"
+          description="参考 magpie：将 sk-proj-xxxx 替换为相同前缀与长度的假密钥，不破坏代码格式校验，AI 也不会追问占位符"
+          checked={privacy.shapePreserving}
+          onChange={(shapePreserving) => patchPrivacy({ shapePreserving })}
+        />
+
+        <ToggleRow
+          title="同时对 AI 回复进行脱敏检测与记录"
+          description="检查模型回复与思考内容中的敏感信息并写入脱敏记录，且在后续轮次中自动记住并继续脱敏（仅存内存，刷新清空）"
+          checked={privacy.redactAiReplies ?? true}
+          onChange={(redactAiReplies) => patchPrivacy({ redactAiReplies })}
+        />
+
+        <ToggleRow
+          title="AI 回复也在本机屏幕上遮蔽显示"
+          description="开启后，模型回复里出现的手机号、密钥、地址等敏感信息在屏幕上也直接显示为占位符"
+          checked={Boolean(privacy.maskAiRepliesOnScreen)}
+          onChange={(maskAiRepliesOnScreen) => patchPrivacy({ maskAiRepliesOnScreen })}
+        />
+
+        <ToggleRow
+          title="在回复中自动还原真实内容"
+          description="当 AI 在回复里引用占位符或仿形假密钥时，仅在你本机屏幕上还原为原文"
+          checked={privacy.restoreInReplies}
+          onChange={(restoreInReplies) => patchPrivacy({ restoreInReplies })}
+        />
+
+        <div className="grid gap-2 sm:grid-cols-2">
+          {[
+            { key: 'maskSecrets' as const, label: 'API Key / 私钥 / 连接串' },
+            { key: 'maskUuid' as const, label: 'UUID（防拆碎、整串脱敏）' },
+            { key: 'maskEmail' as const, label: '电子邮箱地址' },
+            { key: 'maskPhone' as const, label: '手机号 / 国际号 / 座机' },
+            { key: 'maskIdCard' as const, label: '身份证号（校验位验证）' },
+            { key: 'maskBankCard' as const, label: '银行卡号（Luhn 校验）' },
+            { key: 'maskUscc' as const, label: '统一社会信用代码（GB 32100）' },
+            { key: 'maskIp' as const, label: 'IPv4 / IPv6 / MAC 地址' },
+            { key: 'maskAddress' as const, label: '实体地址 / 收货地址' },
+          ].map((rule) => (
+            <label
+              key={rule.key}
+              className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs"
+              style={{
+                borderColor: 'var(--border-subtle)',
+                opacity: privacy.enabled ? 1 : 0.55,
+              }}
+            >
+              <span>{rule.label}</span>
+              <input
+                type="checkbox"
+                disabled={!privacy.enabled}
+                checked={privacy[rule.key]}
+                onChange={(e) => patchPrivacy({ [rule.key]: e.target.checked })}
+                className="h-4 w-4 shrink-0 accent-[var(--accent)]"
+              />
+            </label>
+          ))}
+        </div>
+
+        <div className="grid gap-3 pt-1 sm:grid-cols-2">
+          <div>
+            <label className="mb-1 block text-xs" style={{ color: 'var(--text-secondary)' }}>
+              自定义敏感词（每行或逗号分隔）
+            </label>
+            <textarea
+              rows={3}
+              disabled={!privacy.enabled}
+              value={privacy.customTerms}
+              onChange={(e) => patchPrivacy({ customTerms: e.target.value })}
+              placeholder="公司内部项目名、真实姓名、服务器密码..."
+              className="w-full resize-y rounded-xl border px-3 py-2 text-xs outline-none disabled:opacity-55"
+              style={{
+                backgroundColor: 'var(--bg-app)',
+                borderColor: 'var(--border-strong)',
+                color: 'var(--text-primary)',
+              }}
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs" style={{ color: 'var(--text-secondary)' }}>
+              永不脱敏白名单（每行或逗号分隔）
+            </label>
+            <textarea
+              rows={3}
+              disabled={!privacy.enabled}
+              value={privacy.allowList}
+              onChange={(e) => patchPrivacy({ allowList: e.target.value })}
+              placeholder="example.com、测试 ID、公开示例密钥..."
+              className="w-full resize-y rounded-xl border px-3 py-2 text-xs outline-none disabled:opacity-55"
+              style={{
+                backgroundColor: 'var(--bg-app)',
+                borderColor: 'var(--border-strong)',
+                color: 'var(--text-primary)',
+              }}
+            />
+          </div>
+        </div>
+
+        <div>
+          <label className="mb-1 block text-xs" style={{ color: 'var(--text-secondary)' }}>
+            自定义正则规则（每行一条，格式：<code>标签 = 正则表达式</code>）
+          </label>
+          <textarea
+            rows={2}
+            disabled={!privacy.enabled}
+            value={privacy.customRegex}
+            onChange={(e) => patchPrivacy({ customRegex: e.target.value })}
+            placeholder="ORDER_ID = ORD-\d{8}-\d{4}"
+            className="w-full resize-y rounded-xl border px-3 py-2 font-mono text-xs outline-none disabled:opacity-55"
+            style={{
+              backgroundColor: 'var(--bg-app)',
+              borderColor: 'var(--border-strong)',
+              color: 'var(--text-primary)',
+            }}
+          />
+        </div>
+      </section>
+
+      {/* Live redaction tester */}
+      <section className="space-y-2.5 border-t pt-4" style={{ borderColor: 'var(--border-subtle)' }}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
+            脱敏效果实时预览
+          </h3>
+          <span className="text-[11px]" style={{ color: 'var(--accent)' }}>
+            已遮蔽 {preview.total} 项
+          </span>
+        </div>
+
+        {countEntries.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {countEntries.map(([cat, count]) => (
+              <span
+                key={cat}
+                className="rounded-md px-2 py-0.5 font-mono text-[10px]"
+                style={{
+                  backgroundColor: 'var(--accent-soft)',
+                  color: 'var(--accent)',
+                }}
+              >
+                {cat} ×{count}
+              </span>
+            ))}
+          </div>
+        )}
+
+        <textarea
+          rows={3}
+          value={sampleText}
+          onChange={(e) => setSampleText(e.target.value)}
+          className="w-full resize-y rounded-xl border px-3 py-2 text-xs outline-none"
+          style={{
+            backgroundColor: 'var(--bg-app)',
+            borderColor: 'var(--border-strong)',
+            color: 'var(--text-primary)',
+          }}
+        />
+        <div className="flex flex-wrap gap-1.5">
+          {[
+            { label: 'UUID', text: 'traceId=550e8400-e29b-41d4-a716-446655440000' },
+            { label: '英文+手机', text: 'callme13812345678 / +86 139-8765-4321' },
+            { label: '密钥与加粗密码', text: 'OPENAI_API_KEY=sk-proj-1234567890abcdefghijkl\n- **密码：** MySecret@99\n私钥: 0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef' },
+            { label: 'IP/IPv6/MAC', text: '内网 10.2.3.4，IPv6 2001:db8::1，网卡 00:1A:2B:3C:4D:5E，本机 127.0.0.1' },
+            { label: '实体地址', text: '收货地址：上海市浦东新区世纪大道100号环球金融中心2801室' },
+          ].map((preset) => (
+            <button
+              key={preset.label}
+              type="button"
+              onClick={() => setSampleText(preset.text)}
+              className="cursor-pointer rounded-lg border px-2 py-1 text-[10px] transition hover:bg-[var(--bg-hover)]"
+              style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+            >
+              试：{preset.label}
+            </button>
+          ))}
+        </div>
+        <div
+          className="rounded-xl border px-3 py-2.5 text-xs leading-relaxed break-words whitespace-pre-wrap"
+          style={{
+            backgroundColor: 'var(--bg-elevated)',
+            borderColor: 'var(--border-subtle)',
+            color: 'var(--text-secondary)',
+          }}
+        >
+          <div className="mb-1 text-[10px] font-medium opacity-70">实际发往模型厂商的内容：</div>
+          <div style={{ color: 'var(--text-primary)' }}>{preview.redacted}</div>
+        </div>
+      </section>
+
+      {/* Security architecture summary */}
+      <section className="space-y-2.5 border-t pt-4" style={{ borderColor: 'var(--border-subtle)' }}>
+        <h3 className="text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
+          内置安全防护（针对同类客户端历史漏洞）
+        </h3>
+        <div
+          className="space-y-2 rounded-2xl border p-4 text-[11px] leading-relaxed"
+          style={{
+            backgroundColor: 'var(--bg-elevated)',
+            borderColor: 'var(--border-subtle)',
+            color: 'var(--text-secondary)',
+          }}
+        >
+          <div>• <strong>零自定义协议 / 零命令执行</strong>：杜绝点击恶意链接触发远程代码执行（RCE）。</div>
+          <div>• <strong>严格链接与图片白名单</strong>：Markdown 仅放行 <code>http/https/mailto</code> 链接与常见位图，拦截 <code>javascript:</code> / SVG 脚本注入。</div>
+          <div>• <strong>本地加密存储 API Key 与自定义敏感词</strong>：使用 WebCrypto AES-GCM 256（不可导出密钥存 IndexedDB），<code>localStorage</code> 全程 0 毫秒明文落盘，备份默认不导出 Key。</div>
+          <div>• <strong>主页面与预览双层 CSP</strong>：生产构建启用严格内容安全策略；HTML 预览默认断网沙盒，即使手动放行联网也仅限 HTTPS 并封禁本机/内网请求。</div>
+          <div>• <strong>本地代理同源令牌防滥用</strong>：强制校验 <code>Host</code> 与 <code>Origin</code> 端口完全一致，并要求随机一次性会话令牌 <code>X-NoriLess-Token</code>，同时拦截重定向至本机/元数据地址。</div>
+          <div>• <strong>不加载外部跟踪与 CDN</strong>：图标、公式、高亮与字体全部本地打包，不向第三方上报数据。</div>
+          <div>• <strong>文本附件同步脱敏</strong>：上传的 TXT / MD / 代码文件内容同样会经过本地脱敏规则后再发送。</div>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function ToggleRow({
+  title,
+  description,
+  checked,
+  onChange,
+}: {
+  title: string;
+  description: string;
+  checked: boolean;
+  onChange: (value: boolean) => void;
+}) {
+  return (
+    <label
+      className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border p-3"
+      style={{ borderColor: 'var(--border-subtle)' }}
+    >
+      <div>
+        <div className="text-xs font-medium">{title}</div>
+        <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+          {description}
+        </div>
+      </div>
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+        className="h-4 w-4 shrink-0 accent-[var(--accent)]"
+      />
+    </label>
+  );
+}

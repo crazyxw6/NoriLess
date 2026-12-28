@@ -1,0 +1,716 @@
+import { memo, useEffect, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  Brain,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Download,
+  FileArchive,
+  FileText,
+  GitBranch,
+  Pencil,
+  RotateCcw,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
+import type { ChatMessage, ModelOption } from '../types';
+import { MarkdownRenderer } from './MarkdownRenderer';
+import { ModelIcon } from './ModelIcon';
+import { useI18n } from '../lib/i18n';
+import { Tooltip } from './Tooltip';
+import { isImeComposing } from '../lib/ime';
+import { safeFilename } from '../lib/export';
+
+interface MessageItemProps {
+  conversationId: string;
+  message: ChatMessage;
+  isStreaming: boolean;
+  isThinking: boolean;
+  expandReasoningByDefault?: boolean;
+  showMessageMeta?: boolean;
+  codeWrap?: boolean;
+  preserveLineBreaks?: boolean;
+  isSearchMatch?: boolean;
+  isActiveSearchMatch?: boolean;
+  availableModels?: ModelOption[];
+  onRegenerate: (conversationId: string, id: string, override?: { providerId: string; model: string }) => void;
+  onEditAndResend: (conversationId: string, id: string, newContent: string) => void;
+  onSaveEditOnly?: (conversationId: string, id: string, newContent: string) => void;
+  onFork?: (conversationId: string, id: string) => void;
+  onDelete: (conversationId: string, id: string) => void;
+}
+
+export const MessageItem = memo(function MessageItem({
+  conversationId,
+  message,
+  isStreaming,
+  isThinking,
+  expandReasoningByDefault = false,
+  showMessageMeta = true,
+  codeWrap = false,
+  preserveLineBreaks = true,
+  isSearchMatch = false,
+  isActiveSearchMatch = false,
+  availableModels = [],
+  onRegenerate,
+  onEditAndResend,
+  onSaveEditOnly,
+  onFork,
+  onDelete,
+}: MessageItemProps) {
+  const [copied, setCopied] = useState(false);
+  const [errCopied, setErrCopied] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(message.content);
+  const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  const [reasoningOpen, setReasoningOpen] = useState(isThinking || expandReasoningByDefault);
+  const [reasoningExpandedFull, setReasoningExpandedFull] = useState(false);
+  const [liveThinkingSec, setLiveThinkingSec] = useState('0.0');
+  const [reasoningCopied, setReasoningCopied] = useState(false);
+  const [previewImg, setPreviewImg] = useState<string | null>(null);
+  const { t } = useI18n();
+  const userToggledReasoningRef = useRef(false);
+  const thinkingScrollRef = useRef<HTMLDivElement>(null);
+  const thinkingStartRef = useRef<number | null>(null);
+  const modelPickerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!modelPickerOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (modelPickerRef.current && !modelPickerRef.current.contains(e.target as Node)) {
+        setModelPickerOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [modelPickerOpen]);
+
+  // Auto-open while actively thinking, auto-collapse once the final answer starts streaming
+  // (unless the user manually toggled it or enabled "默认展开思考过程").
+  useEffect(() => {
+    if (isThinking) {
+      if (thinkingStartRef.current === null) thinkingStartRef.current = Date.now();
+      if (!userToggledReasoningRef.current) setReasoningOpen(true);
+    } else {
+      thinkingStartRef.current = null;
+      if (!userToggledReasoningRef.current && !expandReasoningByDefault && message.reasoning) {
+        setReasoningOpen(false);
+      }
+    }
+  }, [isThinking, expandReasoningByDefault, Boolean(message.reasoning)]);
+
+  // Live elapsed timer while thinking
+  useEffect(() => {
+    if (!isThinking) return;
+    const timer = window.setInterval(() => {
+      if (thinkingStartRef.current !== null) {
+        setLiveThinkingSec(((Date.now() - thinkingStartRef.current) / 1000).toFixed(1));
+      }
+    }, 100);
+    return () => window.clearInterval(timer);
+  }, [isThinking]);
+
+  // Keep the inner thinking box scrolled to the latest line while streaming
+  useEffect(() => {
+    if (isThinking && reasoningOpen && thinkingScrollRef.current) {
+      const el = thinkingScrollRef.current;
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [isThinking, reasoningOpen, message.reasoning]);
+
+  const handleCopyReasoning = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!message.reasoning) return;
+    try {
+      await navigator.clipboard.writeText(message.reasoning);
+      setReasoningCopied(true);
+      window.setTimeout(() => setReasoningCopied(false), 1500);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(message.content);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleSaveEdit = () => {
+    if (draft.trim()) {
+      onEditAndResend(conversationId, message.id, draft);
+    }
+    setEditing(false);
+  };
+
+  const handleSaveEditOnly = () => {
+    if (draft.trim() && onSaveEditOnly) {
+      onSaveEditOnly(conversationId, message.id, draft);
+    }
+    setEditing(false);
+  };
+
+  const handleExportSingle = () => {
+    const parts: string[] = [];
+    if (message.model) parts.push(`> 模型：\`${message.model}\`\n`);
+    if (message.reasoning?.trim()) {
+      parts.push(`<details><summary>思考过程</summary>\n\n${message.reasoning}\n\n</details>\n`);
+    }
+    parts.push(message.content || '');
+    const blob = new Blob([parts.join('\n')], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${safeFilename((message.content || 'reply').slice(0, 28))}.md`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const highlightRingClass = isActiveSearchMatch
+    ? 'rounded-2xl ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg-app)]'
+    : isSearchMatch
+      ? 'rounded-2xl ring-1 ring-[var(--accent)]/50'
+      : '';
+
+  if (message.role === 'user') {
+    return (
+      <div
+        id={`msg-${message.id}`}
+        className={`group flex flex-col items-end gap-1.5 transition-shadow ${highlightRingClass}`}
+      >
+        {message.attachments && message.attachments.length > 0 && (
+          <div className="flex max-w-[82%] flex-wrap justify-end gap-2">
+            {message.attachments.map((att) =>
+              att.kind === 'text' || att.kind === 'archive' ? (
+                <div
+                  key={att.id}
+                  className="inline-flex max-w-[260px] items-center gap-2 rounded-xl border px-3 py-1.5 text-xs"
+                  style={{
+                    backgroundColor: 'var(--bg-elevated)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  {att.kind === 'archive' ? (
+                    <FileArchive className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+                  ) : (
+                    <FileText className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+                  )}
+                  <span className="truncate font-medium">
+                    {att.name}
+                    {att.kind === 'archive' && att.fileCount ? ` (${att.fileCount})` : ''}
+                  </span>
+                </div>
+              ) : (
+                <button
+                  key={att.id}
+                  type="button"
+                  onClick={() => setPreviewImg(att.dataUrl)}
+                  className="cursor-zoom-in overflow-hidden rounded-xl border transition hover:opacity-90"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                >
+                  <img
+                    src={att.dataUrl}
+                    alt={att.name}
+                    className="max-h-40 max-w-52 object-cover"
+                  />
+                </button>
+              ),
+            )}
+          </div>
+        )}
+
+        {editing ? (
+          <div
+            className="w-full max-w-[85%] rounded-2xl border p-3"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--accent)',
+            }}
+          >
+            <textarea
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              rows={3}
+              autoFocus
+              className="w-full resize-y bg-transparent text-sm outline-none"
+              style={{ color: 'var(--text-primary)' }}
+              onKeyDown={(e) => {
+                if (isImeComposing(e)) return;
+                if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                  handleSaveEdit();
+                }
+                if (e.key === 'Escape') {
+                  setDraft(message.content);
+                  setEditing(false);
+                }
+              }}
+            />
+            <div className="mt-2 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setDraft(message.content);
+                  setEditing(false);
+                }}
+                className="cursor-pointer rounded-lg px-2.5 py-1 text-xs transition hover:bg-[var(--bg-hover)]"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                {t.cancel}
+              </button>
+              {onSaveEditOnly && (
+                <button
+                  type="button"
+                  onClick={handleSaveEditOnly}
+                  className="cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-medium transition hover:bg-[var(--bg-hover)]"
+                  style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
+                  title="仅修改这条文字，保留后续对话"
+                >
+                  仅保存
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleSaveEdit}
+                className="cursor-pointer rounded-lg px-3 py-1 text-xs font-medium text-white transition hover:opacity-90"
+                style={{ backgroundColor: 'var(--accent)' }}
+              >
+                {t.saveAndResend}
+              </button>
+            </div>
+          </div>
+        ) : (
+          message.content && (
+            <div
+              className="max-w-[84%] rounded-2xl rounded-tr-md px-4 py-2.5 whitespace-pre-wrap break-words leading-relaxed"
+              style={{
+                backgroundColor: 'var(--bg-user-bubble)',
+                color: 'var(--text-user-bubble)',
+              }}
+            >
+              {message.content}
+            </div>
+          )
+        )}
+
+        {!editing && (
+          <div className="flex items-center gap-1">
+            {Boolean(message.redactedCount && message.redactedCount > 0) && (
+              <span
+                className="mr-1 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium"
+                style={{
+                  backgroundColor: 'var(--accent-soft)',
+                  color: 'var(--accent)',
+                }}
+                title="发送给模型厂商前已在本地自动脱敏敏感信息"
+              >
+                <ShieldCheck className="h-3 w-3" />
+                <span>已脱敏 {message.redactedCount} 项</span>
+              </span>
+            )}
+            <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+              <Tooltip label={copied ? t.copied : t.copy} position="bottom">
+                <button
+                  type="button"
+                  onClick={handleCopy}
+                  className="cursor-pointer rounded-md p-1.5 transition hover:bg-[var(--bg-hover)]"
+                  style={{ color: 'var(--text-muted)' }}
+                  aria-label={t.copy}
+                >
+                  {copied ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-500" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              </Tooltip>
+              <Tooltip label={t.editAndResend} position="bottom">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraft(message.content);
+                    setEditing(true);
+                  }}
+                  className="cursor-pointer rounded-md p-1.5 transition hover:bg-[var(--bg-hover)]"
+                  style={{ color: 'var(--text-muted)' }}
+                  aria-label={t.editAndResend}
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                </button>
+              </Tooltip>
+              <Tooltip label={t.delete} position="bottom">
+                <button
+                  type="button"
+                  onClick={() => onDelete(conversationId, message.id)}
+                  className="cursor-pointer rounded-md p-1.5 transition hover:bg-red-500/10 hover:text-red-500"
+                  style={{ color: 'var(--text-muted)' }}
+                  aria-label={t.delete}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </Tooltip>
+            </div>
+          </div>
+        )}
+
+        {previewImg && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+            onClick={() => setPreviewImg(null)}
+          >
+            <button
+              type="button"
+              onClick={() => setPreviewImg(null)}
+              className="absolute top-4 right-4 cursor-pointer rounded-full bg-black/50 p-2 text-white hover:bg-black/70"
+            >
+              <X className="h-5 w-5" />
+            </button>
+            <img
+              src={previewImg}
+              alt="preview"
+              className="max-h-[90vh] max-w-[92vw] rounded-xl object-contain shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            />
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // Assistant message
+  const thinkingSeconds = message.reasoningDurationMs
+    ? (message.reasoningDurationMs / 1000).toFixed(1)
+    : null;
+  const totalSeconds = message.durationMs ? (message.durationMs / 1000).toFixed(1) : null;
+
+  return (
+    <div id={`msg-${message.id}`} className={`group flex items-start gap-3 transition-shadow ${highlightRingClass}`}>
+      <div className="mt-0.5 shrink-0">
+        <ModelIcon
+          name={message.model || 'AI'}
+          fallbackName={message.providerName}
+          size={28}
+        />
+      </div>
+
+      <div className="min-w-0 flex-1 space-y-2">
+        {/* Header line */}
+        <div
+          className="flex flex-wrap items-center gap-2 text-xs"
+          style={{ color: 'var(--text-muted)' }}
+        >
+          <span className="font-medium" style={{ color: 'var(--text-secondary)' }}>
+            {message.model || 'AI 助手'}
+          </span>
+          {message.providerName && (
+            <span className="opacity-70">{message.providerName}</span>
+          )}
+          {showMessageMeta && totalSeconds && !isStreaming && (
+            <span className="opacity-65">
+              {totalSeconds}s
+              {message.content ? ` · ${message.content.length} ${t.chars}` : ''}
+            </span>
+          )}
+          {Boolean(message.redactedCount && message.redactedCount > 0) && !isStreaming && (
+            <span
+              className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium"
+              style={{
+                backgroundColor: 'var(--accent-soft)',
+                color: 'var(--accent)',
+              }}
+              title="此回复或历史转发中已触发本地隐私脱敏（可在「脱敏记录」查看详情）"
+            >
+              <ShieldCheck className="h-3 w-3" />
+              <span>已脱敏 {message.redactedCount} 项</span>
+            </span>
+          )}
+        </div>
+
+        {/* Reasoning collapsible block (Cherry Studio / RikkaHub style) */}
+        {message.reasoning && (
+          <div
+            className="overflow-hidden rounded-xl border transition-all"
+            style={{
+              backgroundColor: 'var(--bg-elevated)',
+              borderColor: 'var(--border-subtle)',
+            }}
+          >
+            <div
+              role="button"
+              tabIndex={0}
+              onClick={() => {
+                userToggledReasoningRef.current = true;
+                setReasoningOpen((v) => !v);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  userToggledReasoningRef.current = true;
+                  setReasoningOpen((v) => !v);
+                }
+              }}
+              className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-xs font-medium transition hover:opacity-85"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <Brain
+                className={`h-3.5 w-3.5 shrink-0 ${isThinking ? 'animate-pulse' : ''}`}
+                style={{ color: 'var(--accent)' }}
+              />
+              <span className="truncate">
+                {isThinking
+                  ? `${t.thinking} ${liveThinkingSec}s`
+                  : thinkingSeconds
+                    ? `${t.thoughtPrefix} ${thinkingSeconds} ${t.thoughtSecondsSuffix}`
+                    : t.thoughtProcess}
+              </span>
+              {!isThinking && (
+                <span className="shrink-0 text-[10px] opacity-55">
+                  · {message.reasoning.length} {t.chars}
+                </span>
+              )}
+
+              <div className="ml-auto flex shrink-0 items-center gap-1">
+                {reasoningOpen && !isThinking && message.reasoning.length > 350 && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setReasoningExpandedFull((v) => !v);
+                    }}
+                    className="cursor-pointer rounded px-1.5 py-0.5 text-[10px] opacity-70 transition hover:bg-[var(--bg-hover)] hover:opacity-100"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    {reasoningExpandedFull ? '限高' : '展开全部'}
+                  </button>
+                )}
+                {reasoningOpen && (
+                  <button
+                    type="button"
+                    onClick={(e) => void handleCopyReasoning(e)}
+                    className="cursor-pointer rounded p-1 opacity-60 transition hover:bg-[var(--bg-hover)] hover:opacity-100"
+                    title="复制思考过程"
+                  >
+                    {reasoningCopied ? (
+                      <Check className="h-3 w-3 text-emerald-500" />
+                    ) : (
+                      <Copy className="h-3 w-3" />
+                    )}
+                  </button>
+                )}
+                {reasoningOpen ? (
+                  <ChevronDown className="h-3.5 w-3.5 opacity-60" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5 opacity-60" />
+                )}
+              </div>
+            </div>
+            {reasoningOpen && (
+              <div className="relative border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+                {isThinking && (
+                  <div
+                    className="pointer-events-none absolute inset-x-0 top-0 z-10 h-6"
+                    style={{
+                      background:
+                        'linear-gradient(to bottom, var(--bg-elevated), transparent)',
+                    }}
+                  />
+                )}
+                <div
+                  ref={thinkingScrollRef}
+                  className={`overflow-y-auto px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap ${
+                    reasoningExpandedFull
+                      ? 'max-h-none'
+                      : isThinking
+                        ? 'max-h-36'
+                        : 'max-h-72'
+                  }`}
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  {message.reasoning}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Reply body */}
+        {message.content ? (
+          <div className="min-w-0">
+            <MarkdownRenderer
+              content={message.content}
+              codeWrap={codeWrap}
+              preserveLineBreaks={preserveLineBreaks}
+              isStreaming={isStreaming}
+            />
+            {isStreaming && !isThinking && <span className="streaming-cursor" />}
+          </div>
+        ) : isStreaming && !message.reasoning ? (
+          <div className="flex items-center gap-2 py-1 text-xs" style={{ color: 'var(--text-muted)' }}>
+            <span className="streaming-cursor" />
+            <span>{t.generating}</span>
+          </div>
+        ) : null}
+
+        {/* Error card */}
+        {message.error && (
+          <div className="flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-600 dark:text-red-300">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <div className="min-w-0 flex-1 break-words">
+              <div className="font-medium">{t.requestError}</div>
+              <div className="mt-0.5 opacity-90">{message.error}</div>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onRegenerate(conversationId, message.id)}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-red-500/15 px-2.5 py-1 text-[11px] font-medium transition hover:bg-red-500/25"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  <span>重试</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(message.error || '');
+                    setErrCopied(true);
+                    window.setTimeout(() => setErrCopied(false), 1500);
+                  }}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-red-500/25 px-2.5 py-1 text-[11px] transition hover:bg-red-500/15"
+                >
+                  {errCopied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                  <span>{errCopied ? '已复制' : '复制报错'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Hover action bar (with crisp instant pill tooltips) */}
+        {!isStreaming && (
+          <div className="flex items-center gap-0.5 pt-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+            {message.content && (
+              <Tooltip label={copied ? t.copied : t.copy} position="bottom">
+                <button
+                  type="button"
+                  onClick={handleCopy}
+                  className="inline-flex cursor-pointer items-center justify-center rounded-lg p-1.5 transition hover:bg-[var(--bg-hover)]"
+                  style={{ color: 'var(--text-muted)' }}
+                  aria-label={t.copy}
+                >
+                  {copied ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-500" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              </Tooltip>
+            )}
+            <Tooltip label={t.retry} position="bottom">
+              <button
+                type="button"
+                onClick={() => onRegenerate(conversationId, message.id)}
+                className="inline-flex cursor-pointer items-center justify-center rounded-lg p-1.5 transition hover:bg-[var(--bg-hover)]"
+                style={{ color: 'var(--text-muted)' }}
+                aria-label={t.retry}
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+              </button>
+            </Tooltip>
+            {availableModels.length > 1 && (
+              <div ref={modelPickerRef} className="relative">
+                <Tooltip label="换模型重试" position="bottom">
+                  <button
+                    type="button"
+                    onClick={() => setModelPickerOpen((v) => !v)}
+                    className="inline-flex cursor-pointer items-center justify-center rounded-lg p-1.5 transition hover:bg-[var(--bg-hover)]"
+                    style={{ color: modelPickerOpen ? 'var(--accent)' : 'var(--text-muted)' }}
+                    aria-label="换模型重试"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                  </button>
+                </Tooltip>
+                {modelPickerOpen && (
+                  <div
+                    className="animate-modal-in absolute bottom-full left-0 z-40 mb-1.5 max-h-60 w-60 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border p-1.5 shadow-xl"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-strong)',
+                    }}
+                  >
+                    <div className="px-2 py-1 text-[10px] font-medium" style={{ color: 'var(--text-muted)' }}>
+                      选择模型重新生成
+                    </div>
+                    {availableModels.map((opt) => (
+                      <button
+                        key={`${opt.providerId}:${opt.model}`}
+                        type="button"
+                        onClick={() => {
+                          setModelPickerOpen(false);
+                          onRegenerate(conversationId, message.id, {
+                            providerId: opt.providerId,
+                            model: opt.model,
+                          });
+                        }}
+                        className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition hover:bg-[var(--bg-hover)]"
+                        style={{ color: 'var(--text-primary)' }}
+                      >
+                        <ModelIcon name={opt.model} fallbackName={opt.providerName} size={15} />
+                        <span className="truncate">{opt.displayName || opt.model}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+            {message.content && (
+              <Tooltip label="导出此条 Markdown" position="bottom">
+                <button
+                  type="button"
+                  onClick={handleExportSingle}
+                  className="inline-flex cursor-pointer items-center justify-center rounded-lg p-1.5 transition hover:bg-[var(--bg-hover)]"
+                  style={{ color: 'var(--text-muted)' }}
+                  aria-label="导出此条 Markdown"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                </button>
+              </Tooltip>
+            )}
+            {onFork && (
+              <Tooltip label="从此消息分叉对话" position="bottom">
+                <button
+                  type="button"
+                  onClick={() => onFork(conversationId, message.id)}
+                  className="inline-flex cursor-pointer items-center justify-center rounded-lg p-1.5 transition hover:bg-[var(--bg-hover)]"
+                  style={{ color: 'var(--text-muted)' }}
+                  aria-label="分叉"
+                >
+                  <GitBranch className="h-3.5 w-3.5" />
+                </button>
+              </Tooltip>
+            )}
+            <Tooltip label={t.delete} position="bottom">
+              <button
+                type="button"
+                onClick={() => onDelete(conversationId, message.id)}
+                className="inline-flex cursor-pointer items-center justify-center rounded-lg p-1.5 transition hover:bg-red-500/10 hover:text-red-500"
+                style={{ color: 'var(--text-muted)' }}
+                aria-label={t.delete}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </Tooltip>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+});
