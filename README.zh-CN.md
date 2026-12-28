@@ -94,10 +94,14 @@
 
 ## ⚡ 快速开始
 
-### Windows x64 桌面版（推荐 — 什么都不用装，下载即用）
+### Windows 10 / 11（64 位）桌面版（推荐 — 什么都不用装，下载即用）
 前往 [GitHub Releases](https://github.com/crazyxw6/NoriLess/releases/latest) 下载：
-- **`NoriLess_0.2.0_x64-portable.zip`**（**5.45 MB**）— 解压后双击 `NoriLess.exe` 直接运行
-- **`NoriLess_0.2.0_x64-setup.exe`**（**4.32 MB**）— 轻量 Windows 安装包
+- **`NoriLess_0.2.0_x64-portable.zip`**（**5.45 MB**）— 免安装便携包，解压后双击 `NoriLess.exe` 直接运行
+- **`NoriLess_0.2.0_x64-setup.exe`**（**4.32 MB**）— 轻量安装包（想要桌面快捷方式，或使用较老/精简版 Win10 担心缺 WebView2 时推荐选这个）
+
+> **首次打开小提示：**
+> - **Windows 10 与 Windows 11（64 位）通用**；Win11 系统原生自带 WebView2，开箱即用。
+> - 因个人开源软件未购买商业代码签名证书，首次双击可能弹出蓝框「**Windows 已保护你的电脑**」，点 **「更多信息」→「仍要运行」** 即可（也可对照 `SHA256SUMS.txt` 校验文件完整性）。
 
 ### 从源码运行（开发者）
 ```bash

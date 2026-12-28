@@ -108,10 +108,13 @@ jobs:
 
           > **Thin, calm, less is more.** · *No Node.js required — download, unzip, double-click and chat.*
 
-          ### Downloads (Windows x64)
-          - **``NoriLess_*_x64-portable.zip``** — Standalone portable build (unzip and run ``NoriLess.exe``)
-          - **``NoriLess_*_x64-setup.exe``** — Lightweight NSIS installer
+          ### Downloads (Windows 10 / 11 x64)
+          - **``NoriLess_*_x64-portable.zip``** — Standalone portable build (unzip and run ``NoriLess.exe``, no install needed)
+          - **``NoriLess_*_x64-setup.exe``** — Lightweight NSIS installer (creates shortcut; auto-installs WebView2 on older Win10)
           - **``SHA256SUMS.txt``** — SHA-256 verification checksums
+
+          > **First launch tip / 首次打开提示:**  
+          > Works on **Windows 10 & Windows 11 (64-bit)**. If SmartScreen shows *"Windows protected your PC"* / 「Windows 已保护你的电脑」, click **More info → Run anyway** / **「更多信息」→「仍要运行」**.
 
           ### Highlights
           - Native **Tauri v2** desktop shell (tiny ~6–12 MB footprint, zero console window)

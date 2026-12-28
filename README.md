@@ -94,10 +94,14 @@ Inspect every masked item side-by-side (masked preview vs. actual outbound paylo
 
 ## ⚡ Quick Start
 
-### Windows x64 Desktop App (Recommended — No Node.js Needed)
+### Windows 10 / 11 (x64) Desktop App (Recommended — No Node.js Needed)
 Download the latest release from [GitHub Releases](https://github.com/crazyxw6/NoriLess/releases/latest):
-- **`NoriLess_0.2.0_x64-portable.zip`** (**5.45 MB**) — unzip and double-click `NoriLess.exe`
-- **`NoriLess_0.2.0_x64-setup.exe`** (**4.32 MB**) — lightweight Windows installer
+- **`NoriLess_0.2.0_x64-portable.zip`** (**5.45 MB**) — unzip and double-click `NoriLess.exe` (no install needed)
+- **`NoriLess_0.2.0_x64-setup.exe`** (**4.32 MB**) — lightweight installer (recommended if you want a desktop shortcut or use an older Windows 10 build missing WebView2)
+
+> **Windows tips for first launch:**
+> - Works on both **Windows 10 & Windows 11 (64-bit)**. Windows 11 includes WebView2 out of the box.
+> - Because NoriLess is a free, unsigned open-source app, SmartScreen may show *"Windows protected your PC"* on first run — click **More info → Run anyway** (you can verify integrity via `SHA256SUMS.txt`).
 
 ### Run from Source (Developers)
 ```bash
