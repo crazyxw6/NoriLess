@@ -1,68 +1,161 @@
-<p align="center">
-  <img src="public/noriless-logo.png" alt="NoriLess" width="96" />
-</p>
+<div align="center">
+  <img src="public/noriless-logo.png" alt="NoriLess Logo" width="112" />
+  <h1>NoriLess</h1>
+  <p><strong>Thin, calm, less is more.</strong> &nbsp;·&nbsp; 薄而纯粹，少即是多。</p>
 
-# NoriLess
+  <p>
+    <strong>English</strong> &nbsp;|&nbsp;
+    <a href="./README.zh-CN.md">简体中文</a> &nbsp;|&nbsp;
+    <a href="https://github.com/crazyxw6/NoriLess/releases">Releases</a> &nbsp;|&nbsp;
+    <a href="https://github.com/crazyxw6/NoriLess/issues">Issues</a>
+  </p>
 
-> **薄而纯粹，少即是多。**  
-> *Thin, calm, less is more.*
+  <p>
+    <a href="https://github.com/crazyxw6/NoriLess/releases/latest">
+      <img src="https://img.shields.io/github/v/release/crazyxw6/NoriLess?style=flat-square&color=3f7d58" alt="Latest Release" />
+    </a>
+    <a href="./LICENSE">
+      <img src="https://img.shields.io/github/license/crazyxw6/NoriLess?style=flat-square&color=3f7d58" alt="MIT License" />
+    </a>
+    <img src="https://img.shields.io/badge/dist-2.5%20MB-3f7d58?style=flat-square" alt="Bundle Size 2.5 MB" />
+    <img src="https://img.shields.io/badge/BYOK-local--first-2563eb?style=flat-square" alt="BYOK Local First" />
+    <img src="https://img.shields.io/badge/telemetry-none-10b981?style=flat-square" alt="Zero Telemetry" />
+  </p>
 
-**NoriLess**（*Nori* 如海苔般轻薄纯净，*Less* 取意少即是多）是一款主打简约克制、隐私安全的本地多模型 AI 聊天客户端。  
-没有多余的全家桶功能，只把最核心的聊天、安全与脱敏打磨得干净、顺手、安静——打开就能聊，对话与密钥都留在你自己手里。
+  <p>
+    <a href="#-quick-start">Quick Start</a> &nbsp;·&nbsp;
+    <a href="#-screenshots">Screenshots</a> &nbsp;·&nbsp;
+    <a href="#-features">Features</a> &nbsp;·&nbsp;
+    <a href="#-security-by-design">Security</a> &nbsp;·&nbsp;
+    <a href="#-roadmap">Roadmap</a>
+  </p>
+</div>
 
-## ✨ 核心特性
+---
 
-- **多协议直连**：支持 OpenAI 兼容格式（DeepSeek、硅基流动、OpenRouter、OpenAI、Ollama 等）、Anthropic Claude 原生协议、Google Gemini 原生协议；支持供应商级自定义请求头与 400 未知参数自动降级重试
-- **本地隐私脱敏（含对比日志）**：发往厂商前自动在本地遮蔽 API Key / 私钥 / 数据库连接串 / JWT / UUID / 手机号 / 邮箱 / 身份证 / 银行卡 / 统一社会信用代码 / IP / IPv6 / MAC / 实体地址与自定义规则；支持**仿形脱敏**、**跨轮记忆**、**AI 回复同步检测**及本地可视化脱敏 diff 记录
-- **安全加固**：
-  - API Key 与自定义敏感词采用 WebCrypto `AES-GCM 256` 本地加密存储（不可导出密钥存 `IndexedDB`），`localStorage` 0 毫秒明文落盘
-  - 主页面与 HTML 预览双层 CSP 隔离，代码预览默认断网沙盒（手动放行仅限 HTTPS 并封禁本机/内网请求）
-  - 本地代理强制校验 `Host` / 同端口 `Origin` 与随机会话令牌 `X-NoriLess-Token`，防 DNS 重绑定、CSRF 与 SSRF 重定向
-  - 无自定义链接协议、无远程命令执行、无外链跟踪统计；全量 JSON 备份默认**不导出** API Key
-- **内置网络代理**：自动读取 Windows 系统代理或环境变量，支持自定义 HTTP / HTTPS / SOCKS5 代理、绕过规则与连通性测试
-- **流畅对话体验**：流式输出（含响应头与流空闲超时）、深度思考过程自动折叠计时、5 档推理强度滑块、模型「看图 / 思考」能力手动开关、会话内搜索（`Ctrl+F`）、按会话保存草稿、编辑「仅保存 / 保存并重发」、换模型重试、对话分叉、双击 `Esc` 停止生成、长对话自动分页与右侧快速跳转条
-- **富文本与附件**：Markdown（可选保留单次换行）、表格、LaTeX 公式、代码高亮、HTML/SVG 沙盒实时/全屏预览与另存为；支持粘贴/拖拽/上传位图图片（存入 `IndexedDB`）、文本/代码文件、ZIP 压缩包与文件夹
-- **个性化与多语言**：亮/暗/跟随系统主题，海苔绿默认强调色，8 种本地合成轻柔完成提示音（默认「晨露水滴」），支持简中 / 繁中 / 英语 / 日语 / 韩语
+**NoriLess** is a lightweight, privacy-first local AI chat client for **Bring-Your-Own-Key (BYOK)** users.
 
-## 🚀 本地运行（Windows）
+No bloated workspaces, no forced accounts, no built-in proxy promos, no telemetry. Just a fast, quiet, secure chat experience across **OpenAI-compatible**, **Anthropic Claude**, and **Google Gemini** APIs — with built-in **reversible local privacy redaction** before your messages ever leave your machine.
 
-### 最简单的方法
-直接双击项目目录中的 **`启动 NoriLess.bat`**，等待几秒后浏览器会自动打开。
+> If you enjoy NoriLess, consider giving it a **star ⭐** — it helps more people discover a calm, minimal AI client.
 
-### 命令行启动
+---
+
+## 📸 Screenshots
+
+### Pure Chat & Thinking Collapse
+Clean dark/light UI with official model icons, collapsible reasoning timer, per-message privacy badges, and instant search.
+
+![NoriLess pure chat UI with thinking block and privacy shield badges](docs/screenshots/chat.png)
+
+### Local Privacy Redaction & Diff Log
+Inspect every masked item side-by-side (masked preview vs. actual outbound payload sent to the vendor), including detection rules and AI reply scanning.
+
+![NoriLess local privacy redaction log and side-by-side diff view](docs/screenshots/redaction-log.png)
+
+---
+
+## ✨ Why NoriLess?
+
+| | NoriLess |
+| :--- | :--- |
+| **Focus** | Pure multi-model chat — zero bloat, zero distractions |
+| **Footprint** | **~2.5 MB** production bundle (`~75 KB` gzip main app chunk) |
+| **Privacy** | Reversible local PII/secret redaction + side-by-side diff logs |
+| **Security** | WebCrypto `AES-GCM 256` key vault, dual-layer CSP, exact-origin proxy token |
+| **Data Ownership** | Local browser storage (`localStorage` + `IndexedDB`); backups strip API keys by default |
+| **Languages** | 简体中文 · 繁體中文 · English · 日本語 · 한국어 |
+
+---
+
+## 🚀 Features
+
+### Multi-Protocol & Proxy
+- **Direct BYOK Support**: OpenAI-compatible (DeepSeek, SiliconFlow, OpenRouter, OpenAI, Ollama, custom relays), native Anthropic Claude, and native Google Gemini
+- **Resilient Requests**: Automatic `/v1` fallback, scheme-less/uppercase Base URL normalization, custom HTTP headers per provider, header/idle stream timeouts, and HTTP 400 unsupported-parameter auto-retry
+- **Built-in Local Proxy**: Auto-detects Windows system proxy or environment variables, with custom HTTP/HTTPS/SOCKS5 proxy, bypass rules, and one-click connectivity testing
+
+### Reversible Local Privacy Redaction
+- Masks secrets before leaving your computer: **API keys, private keys, DB connection strings, JWTs, Bearer tokens, UUIDs, phone numbers, emails, ID cards (GB 11643), bank cards (Luhn), USCC (GB 32100), IPv4/IPv6/MAC, physical addresses**, plus custom terms and regex rules
+- Supports **shape-preserving fake keys**, **cross-turn in-memory recall**, **AI reply & reasoning scanning**, **optional local restoration**, and **confirmation before disabling the shield**
+- Dedicated **Redaction Log** view with daily summary chart and masked side-by-side diff
+
+### Thoughtful Chat Experience
+- Streaming output with **auto-collapsing thinking blocks**, live elapsed timer, and **5-level reasoning effort slider**
+- Manual **Vision / Reasoning capability toggles** per model so relays with unusual model names work reliably
+- **In-chat search (`Ctrl+F`)**, **per-conversation drafts**, **edit ("Save only" or "Save & resend")**, **retry with another model**, **conversation branching**, **double-`Esc` stop guard**, **long-chat pagination**, and **quick-jump turn strip**
+- Rich **Markdown** (optional single line breaks), **LaTeX math**, **syntax highlighting**, **sandboxed HTML/SVG live & fullscreen preview**, and **Save As**
+- Attachments: raster images (`IndexedDB`), text/code files, **ZIP archives**, **folders**, and one-click conversion for long pasted text
+- **8 gentle locally synthesized completion chimes** (default: *Morning Dew*), **Nori Green** default accent, light/dark/system themes
+
+---
+
+## ⚡ Quick Start
+
+### Prerequisites
+- [Node.js](https://nodejs.org/) 18+ (20/22 recommended)
+
+### Windows One-Click Launch
+1. Download or clone this repository
+2. Double-click **`启动 NoriLess.bat`** — dependencies install automatically on first run and your browser opens at `http://127.0.0.1:5173`
+
+### Command Line
 ```bash
+git clone https://github.com/crazyxw6/NoriLess.git
+cd NoriLess
 npm install
 npm run dev
 ```
-打开浏览器访问 `http://127.0.0.1:5173`。
 
-### 构建生产包
+### Production Build
 ```bash
 npm run build
 npm run preview
 ```
 
-## ⌨️ 常用快捷键
+---
 
-| 快捷键 | 功能 |
+## ⌨️ Keyboard Shortcuts
+
+| Shortcut | Action |
 | :--- | :--- |
-| `Ctrl + K` | 新建对话 |
-| `Ctrl + /` | 搜索侧边栏对话 |
-| `Ctrl + F` | 搜索当前对话内容 |
-| `Ctrl + ,` | 打开设置 |
-| 双击 `Esc` | 停止生成（防误触） |
+| `Ctrl + K` | New conversation |
+| `Ctrl + /` | Search conversations in sidebar |
+| `Ctrl + F` | Search inside current conversation |
+| `Ctrl + ,` | Open settings |
+| Double `Esc` | Stop streaming (anti-accidental trigger) |
 
-## 🔒 安全说明
+---
 
-- 请**不要**把你的 API Key 写死在任何代码文件里。
-- 备份导出默认剥离 API Key；若手动勾选包含 Key，请勿分享或上传至公开仓库（`noriless-backup-*.json` 已加入 `.gitignore`）。
-- 如发现安全问题，欢迎通过 GitHub Issues 或 Private Vulnerability Reporting 反馈。
+## 🔒 Security by Design
 
-## 📦 路线图
+NoriLess was audited against historical vulnerabilities in desktop LLM clients:
 
-- [ ] 使用 Tauri 打包为轻量 Windows `.exe` 桌面应用（并接入系统凭据库）
-- [ ] 配置 GitHub Actions 自动构建 Release
+- **Zero Custom URL Schemes / Zero OS Command Execution** — immune to one-click custom protocol RCE vectors
+- **Zero-Plaintext `localStorage` Secrets** — API keys and custom sensitive terms are encrypted via WebCrypto `AES-GCM 256` with a non-extractable key in `IndexedDB` (0 ms plaintext writes)
+- **Strict Gemini Key Handling** — sent via `x-goog-api-key` header, never in URL query strings
+- **Dual-Layer CSP** — strict CSP on production builds; HTML/SVG previews run inside `sandbox="allow-scripts"` with offline-by-default CSP (optional HTTPS-only toggle still blocks local/LAN `http://`, `file:`, `ws:`, and forms)
+- **Hardened Local Proxy** — validates `Host` and exact `Origin` (`host:port`), enforces per-session `X-NoriLess-Token` (constant-time check), strips `Cookie`/`Referer`/`Origin`, limits body to `25 MB`, and blocks external redirects to loopback/metadata IPs
+- **Safe Backups** — JSON backup exports **exclude API keys by default**; imports verify source integrity and confirm before replacing data
+- **0 Runtime Vulnerabilities** — verified via `npm audit --omit=dev`
 
-## 📄 开源协议
+> **Never** hardcode API keys in source files. If you manually enable "Include API Keys" when exporting a backup, keep that `.json` file private (`noriless-backup-*.json` is gitignored).
 
-基于 [MIT License](LICENSE) 开源。
+---
+
+## 🗺️ Roadmap
+
+- [ ] **Tauri Desktop App** (~6–10 MB Windows `.exe`) with OS Credential Manager integration
+- [ ] **GitHub Actions** automated release builds
+- [ ] **Optional custom timeouts** for very slow reasoning models
+
+---
+
+## 🤝 Contributing
+
+Bug reports, security feedback, and minimalist-friendly pull requests are welcome!  
+Please open an issue in [GitHub Issues](https://github.com/crazyxw6/NoriLess/issues) before large feature changes — we intentionally keep NoriLess thin and calm.
+
+## 📄 License
+
+[MIT License](./LICENSE)
