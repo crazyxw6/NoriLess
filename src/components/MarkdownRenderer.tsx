@@ -1,4 +1,14 @@
-import { memo, useEffect, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  memo,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useMemo,
+  type ComponentPropsWithoutRef,
+  type ReactNode,
+} from 'react';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkBreaks from 'remark-breaks';
@@ -172,6 +182,16 @@ async function saveCodeAsFile(filename: string, content: string): Promise<'picke
   return 'download';
 }
 
+interface MarkdownOpts {
+  codeWrap: boolean;
+  isStreaming: boolean;
+}
+
+const MarkdownOptsContext = createContext<MarkdownOpts>({
+  codeWrap: false,
+  isStreaming: false,
+});
+
 function CodeBlock({
   className,
   children,
@@ -189,12 +209,28 @@ function CodeBlock({
   const [fullscreen, setFullscreen] = useState(false);
   const [allowNetwork, setAllowNetwork] = useState(false);
   const [desktopPreviewUrl, setDesktopPreviewUrl] = useState<string | null>(null);
+  const preRef = useRef<HTMLPreElement | null>(null);
+  const stickCodeBottomRef = useRef(Boolean(isStreaming));
   const { t } = useI18n();
 
   const langMatch = /language-([^\s]+)/.exec(className || '');
   const lang = langMatch ? langMatch[1] : 'text';
   const lowerLang = lang.toLowerCase();
   const rawCode = extractText(children).replace(/\n$/, '');
+
+  const handleCodeScroll = () => {
+    const el = preRef.current;
+    if (!el) return;
+    stickCodeBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 28;
+  };
+
+  useEffect(() => {
+    if (!isStreaming || !stickCodeBottomRef.current) return;
+    const el = preRef.current;
+    if (el && el.scrollHeight > el.clientHeight) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [rawCode, isStreaming]);
 
   const isHtml =
     lowerLang === 'html' ||
@@ -402,7 +438,11 @@ function CodeBlock({
             )}
           </div>
         ) : (
-          <pre className="max-h-[480px] overflow-auto">
+          <pre
+            ref={preRef}
+            onScroll={handleCodeScroll}
+            className="max-h-[480px] overflow-auto"
+          >
             <code className={className || 'hljs'}>{children}</code>
           </pre>
         )}
@@ -782,146 +822,172 @@ function ChatImage({ src, alt }: { src: string; alt: string }) {
   );
 }
 
+const REMARK_PLUGINS_WITH_BREAKS = [remarkGfm, remarkBreaks, remarkMath];
+const REMARK_PLUGINS_NO_BREAKS = [remarkGfm, remarkMath];
+const REHYPE_PLUGINS: ComponentPropsWithoutRef<typeof ReactMarkdown>['rehypePlugins'] = [
+  rehypeKatex,
+  [rehypeHighlight, { detect: true, ignoreMissing: true }],
+];
+
+function MarkdownPre({ children }: { children?: ReactNode }) {
+  return <>{children}</>;
+}
+
+function MarkdownCode({
+  className,
+  children,
+  ...rest
+}: ComponentPropsWithoutRef<'code'>) {
+  const { codeWrap, isStreaming } = useContext(MarkdownOptsContext);
+  const isBlock =
+    Boolean(className && /language-|hljs/.test(className)) ||
+    extractText(children).includes('\n');
+  if (isBlock) {
+    return (
+      <CodeBlock className={className} codeWrap={codeWrap} isStreaming={isStreaming}>
+        {children}
+      </CodeBlock>
+    );
+  }
+  return (
+    <code className={className} {...rest}>
+      {children}
+    </code>
+  );
+}
+
+function MarkdownAnchor({ href, children }: { href?: string; children?: ReactNode }) {
+  // Security: strictly allow only safe web/mail protocols (blocks javascript:, data:, file:, custom RCE schemes)
+  const rawHref = (href || '').trim();
+  const isSafe = /^(https?:\/\/|mailto:|#)/i.test(rawHref);
+  if (!isSafe) {
+    return (
+      <span
+        className="rounded px-1 py-0.5 text-xs line-through opacity-60"
+        style={{ backgroundColor: 'var(--bg-elevated)' }}
+        title={`已拦截不安全链接协议: ${rawHref.slice(0, 60)}`}
+      >
+        {children}
+      </span>
+    );
+  }
+  // Auto-render inline playable video card for direct HTTPS/HTTP video links
+  if (/^https?:\/\/.+\.(mp4|webm|mov)(\?.*)?$/i.test(rawHref)) {
+    return (
+      <span
+        className="my-2 block max-w-full overflow-hidden rounded-2xl border"
+        style={{
+          borderColor: 'var(--border-subtle)',
+          backgroundColor: 'var(--bg-elevated)',
+        }}
+      >
+        <video
+          src={rawHref}
+          controls
+          preload="metadata"
+          className="block max-h-[420px] w-full"
+          style={{ backgroundColor: 'var(--bg-surface)' }}
+        />
+        <span
+          className="flex items-center justify-between gap-2 border-t px-3 py-1.5 text-[11px]"
+          style={{
+            borderColor: 'var(--border-subtle)',
+            color: 'var(--text-secondary)',
+          }}
+        >
+          <span className="truncate opacity-80">{children}</span>
+          <span className="flex shrink-0 items-center gap-1">
+            <a
+              href={rawHref}
+              download
+              className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] transition hover:bg-[var(--bg-hover)]"
+              style={{ color: 'var(--text-secondary)', textDecoration: 'none' }}
+            >
+              <Download className="h-3 w-3" />
+              <span>下载</span>
+            </a>
+            <a
+              href={rawHref}
+              target="_blank"
+              rel="noopener noreferrer nofollow"
+              onClick={(e) => {
+                e.preventDefault();
+                void openExternalUrl(rawHref);
+              }}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 text-[11px] transition hover:bg-[var(--bg-hover)]"
+              style={{ color: 'var(--accent)', textDecoration: 'none' }}
+            >
+              <span>打开</span>
+              <ExternalLink className="h-3 w-3" />
+            </a>
+          </span>
+        </span>
+      </span>
+    );
+  }
+  return (
+    <a
+      href={rawHref}
+      target="_blank"
+      rel="noopener noreferrer nofollow"
+      onClick={
+        /^https?:\/\//i.test(rawHref)
+          ? (e) => {
+              e.preventDefault();
+              void openExternalUrl(rawHref);
+            }
+          : undefined
+      }
+    >
+      {children}
+    </a>
+  );
+}
+
+function MarkdownImg({ src, alt }: { src?: string; alt?: string }) {
+  const rawSrc = (src || '').trim();
+  const isSafeImg =
+    /^https?:\/\//i.test(rawSrc) ||
+    /^data:image\/(png|jpe?g|gif|webp);base64,/i.test(rawSrc);
+  if (!isSafeImg) {
+    return (
+      <span className="text-xs opacity-60">
+        [已拦截不安全图片: {alt || 'image'}]
+      </span>
+    );
+  }
+  return <ChatImage src={rawSrc} alt={alt || ''} />;
+}
+
+const MARKDOWN_COMPONENTS: ComponentPropsWithoutRef<typeof ReactMarkdown>['components'] = {
+  pre: MarkdownPre,
+  code: MarkdownCode,
+  a: MarkdownAnchor,
+  img: MarkdownImg,
+};
+
 export const MarkdownRenderer = memo(function MarkdownRenderer({
   content,
   codeWrap = false,
   preserveLineBreaks = true,
   isStreaming = false,
 }: MarkdownRendererProps) {
+  const opts = useMemo<MarkdownOpts>(
+    () => ({ codeWrap, isStreaming }),
+    [codeWrap, isStreaming],
+  );
   return (
     <div className="markdown-body">
-      <ReactMarkdown
-        urlTransform={safeUrlTransform}
-        remarkPlugins={
-          preserveLineBreaks ? [remarkGfm, remarkBreaks, remarkMath] : [remarkGfm, remarkMath]
-        }
-        rehypePlugins={[rehypeKatex, [rehypeHighlight, { detect: true, ignoreMissing: true }]]}
-        components={{
-          pre({ children }) {
-            return <>{children}</>;
-          },
-          code({ className, children, ...rest }) {
-            const isBlock =
-              Boolean(className && /language-|hljs/.test(className)) ||
-              extractText(children).includes('\n');
-            if (isBlock) {
-              return (
-                <CodeBlock className={className} codeWrap={codeWrap} isStreaming={isStreaming}>
-                  {children}
-                </CodeBlock>
-              );
-            }
-            return (
-              <code className={className} {...rest}>
-                {children}
-              </code>
-            );
-          },
-          a({ href, children }) {
-            // Security: strictly allow only safe web/mail protocols (blocks javascript:, data:, file:, custom RCE schemes)
-            const rawHref = (href || '').trim();
-            const isSafe = /^(https?:\/\/|mailto:|#)/i.test(rawHref);
-            if (!isSafe) {
-              return (
-                <span
-                  className="rounded px-1 py-0.5 text-xs line-through opacity-60"
-                  style={{ backgroundColor: 'var(--bg-elevated)' }}
-                  title={`已拦截不安全链接协议: ${rawHref.slice(0, 60)}`}
-                >
-                  {children}
-                </span>
-              );
-            }
-            // Auto-render inline playable video card for direct HTTPS/HTTP video links
-            if (/^https?:\/\/.+\.(mp4|webm|mov)(\?.*)?$/i.test(rawHref)) {
-              return (
-                <span
-                  className="my-2 block max-w-full overflow-hidden rounded-2xl border"
-                  style={{
-                    borderColor: 'var(--border-subtle)',
-                    backgroundColor: 'var(--bg-elevated)',
-                  }}
-                >
-                  <video
-                    src={rawHref}
-                    controls
-                    preload="metadata"
-                    className="block max-h-[420px] w-full"
-                    style={{ backgroundColor: 'var(--bg-surface)' }}
-                  />
-                  <span
-                    className="flex items-center justify-between gap-2 border-t px-3 py-1.5 text-[11px]"
-                    style={{
-                      borderColor: 'var(--border-subtle)',
-                      color: 'var(--text-secondary)',
-                    }}
-                  >
-                    <span className="truncate opacity-80">{children}</span>
-                    <span className="flex shrink-0 items-center gap-1">
-                      <a
-                        href={rawHref}
-                        download
-                        className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] transition hover:bg-[var(--bg-hover)]"
-                        style={{ color: 'var(--text-secondary)', textDecoration: 'none' }}
-                      >
-                        <Download className="h-3 w-3" />
-                        <span>下载</span>
-                      </a>
-                      <a
-                        href={rawHref}
-                        target="_blank"
-                        rel="noopener noreferrer nofollow"
-                        onClick={(e) => {
-                          e.preventDefault();
-                          void openExternalUrl(rawHref);
-                        }}
-                        className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 text-[11px] transition hover:bg-[var(--bg-hover)]"
-                        style={{ color: 'var(--accent)', textDecoration: 'none' }}
-                      >
-                        <span>打开</span>
-                        <ExternalLink className="h-3 w-3" />
-                      </a>
-                    </span>
-                  </span>
-                </span>
-              );
-            }
-            return (
-              <a
-                href={rawHref}
-                target="_blank"
-                rel="noopener noreferrer nofollow"
-                onClick={
-                  /^https?:\/\//i.test(rawHref)
-                    ? (e) => {
-                        e.preventDefault();
-                        void openExternalUrl(rawHref);
-                      }
-                    : undefined
-                }
-              >
-                {children}
-              </a>
-            );
-          },
-          img({ src, alt }) {
-            const rawSrc = (src || '').trim();
-            const isSafeImg =
-              /^https?:\/\//i.test(rawSrc) ||
-              /^data:image\/(png|jpe?g|gif|webp);base64,/i.test(rawSrc);
-            if (!isSafeImg) {
-              return (
-                <span className="text-xs opacity-60">
-                  [已拦截不安全图片: {alt || 'image'}]
-                </span>
-              );
-            }
-            return <ChatImage src={rawSrc} alt={alt || ''} />;
-          },
-        }}
-      >
-        {content}
-      </ReactMarkdown>
+      <MarkdownOptsContext.Provider value={opts}>
+        <ReactMarkdown
+          urlTransform={safeUrlTransform}
+          remarkPlugins={preserveLineBreaks ? REMARK_PLUGINS_WITH_BREAKS : REMARK_PLUGINS_NO_BREAKS}
+          rehypePlugins={REHYPE_PLUGINS}
+          components={MARKDOWN_COMPONENTS}
+        >
+          {content}
+        </ReactMarkdown>
+      </MarkdownOptsContext.Provider>
     </div>
   );
 });

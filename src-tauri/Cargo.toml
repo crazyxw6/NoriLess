@@ -1,6 +1,6 @@
 [package]
 name = "noriless"
-version = "0.2.19"
+version = "0.2.20"
 description = "Thin, calm, privacy-first local AI chat client"
 authors = ["NoriLess Contributors"]
 edition = "2021"
