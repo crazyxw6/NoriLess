@@ -135,7 +135,7 @@ npm run preview
 
 NoriLess was audited against historical vulnerabilities in desktop LLM clients:
 
-- **Zero Custom URL Schemes / Zero OS Command Execution** — immune to one-click custom protocol RCE vectors
+- **Zero External Custom Protocol Handlers / Zero OS Command Execution** — immune to one-click external protocol RCE vectors (the internal `noriless-preview://` scheme is strictly an isolated, read-only HTML preview sandbox)
 - **Zero-Plaintext `localStorage` Secrets** — API keys and custom sensitive terms are encrypted via WebCrypto `AES-GCM 256` with a non-extractable key in `IndexedDB` (0 ms plaintext writes)
 - **Strict Gemini Key Handling** — sent via `x-goog-api-key` header, never in URL query strings
 - **Dual-Layer CSP** — strict CSP on production builds; HTML/SVG previews run inside `sandbox="allow-scripts"` with offline-by-default CSP (optional HTTPS-only toggle still blocks local/LAN `http://`, `file:`, `ws:`, and forms)
@@ -164,3 +164,9 @@ Please open an issue in [GitHub Issues](https://github.com/crazyxw6/NoriLess/iss
 ## 📄 License
 
 [MIT License](./LICENSE)
+
+## 🔗 Community & Links
+
+This project links to and recognizes the [LINUX DO](https://linux.do/) community for its open-source sharing spirit.
+
+- [LINUX DO](https://linux.do/) — A new ideal community

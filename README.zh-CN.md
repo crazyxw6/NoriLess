@@ -135,7 +135,7 @@ npm run preview
 
 对照同类桌面 AI 客户端历史漏洞逐项加固：
 
-- **零自定义协议 / 零命令执行**——从结构上杜绝恶意链接触发的一键 RCE 漏洞
+- **零外部自定义协议注册 / 零命令执行**——从结构上杜绝恶意链接触发的一键 RCE 漏洞（内部 `noriless-preview://` 仅用于隔离只读的 HTML 沙盒预览）
 - **`localStorage` 0 毫秒明文落盘**——API Key 与自定义敏感词均通过 WebCrypto `AES-GCM 256` 加密（不可导出密钥存 `IndexedDB`）
 - **Gemini Key 走请求头**——使用 `x-goog-api-key`，绝不放进 URL 查询参数
 - **双层 CSP 隔离**——生产包启用严格 CSP；HTML/SVG 预览默认完全断网沙盒，手动放行联网也仅限 HTTPS，继续封禁本机/内网 `http://`、`file:`、`ws:` 与表单提交
@@ -164,3 +164,9 @@ npm run preview
 ## 📄 开源协议
 
 基于 [MIT License](./LICENSE) 开源。
+
+## 🔗 友情链接
+
+本项目链接并认可 [LINUX DO](https://linux.do/) 社区，感谢社区提供开放、友善的技术交流与开源展示平台。
+
+- [LINUX DO](https://linux.do/) — 新的理想型社区
