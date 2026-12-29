@@ -20,13 +20,7 @@ export const WEB_SEARCH_ENGINES: Array<{
     id: 'bing',
     name: 'Bing',
     badge: '免 Key',
-    desc: '直接检索微软必应网页结果，开箱即用（含 RSS 回退）',
-  },
-  {
-    id: 'duckduckgo',
-    name: 'DuckDuckGo',
-    badge: '免 Key',
-    desc: '隐私友好的免 Key 网页搜索（部分网络可能触发人机验证）',
+    desc: '微软必应免 Key 网页搜索（已启用严格安全过滤与 RSS/备用域名回退）',
   },
   {
     id: 'custom',
@@ -34,7 +28,7 @@ export const WEB_SEARCH_ENGINES: Array<{
     badge: 'API',
     needsKey: true,
     needsUrl: true,
-    desc: '接入自定义 JSON 搜索 API',
+    desc: '接入自定义 JSON 搜索 API（支持 POST/GET，如 Tavily / Exa / Brave / SearXNG 等）',
   },
 ];
 
@@ -133,56 +127,8 @@ function parseBingRss(xml: string, maxResults: number): WebSearchResultItem[] {
   return items;
 }
 
-function isDuckDuckGoChallenge(html: string): boolean {
-  return (
-    html.includes('anomaly-modal') ||
-    html.includes('challenge-form') ||
-    /bots use DuckDuckGo too/i.test(html)
-  );
-}
-
 function isBingChallenge(html: string): boolean {
   return html.includes('b_captcha') || html.includes('turnstile') || /are you a robot/i.test(html);
-}
-
-function unwrapDdgUrl(rawHref: string): string {
-  try {
-    const abs = rawHref.startsWith('//') ? `https:${rawHref}` : rawHref;
-    const u = new URL(abs, 'https://html.duckduckgo.com');
-    const target = u.searchParams.get('uddg');
-    if (target) return target;
-    return u.toString();
-  } catch {
-    return rawHref;
-  }
-}
-
-function parseDuckDuckGoHtml(html: string, maxResults: number): WebSearchResultItem[] {
-  const doc = new DOMParser().parseFromString(html, 'text/html');
-  const items: WebSearchResultItem[] = [];
-  const seen = new Set<string>();
-
-  const nodes = doc.querySelectorAll('.result');
-  for (const node of nodes) {
-    if (items.length >= maxResults) break;
-    const anchor = node.querySelector('a.result__a');
-    if (!anchor) continue;
-    const rawHref = anchor.getAttribute('href') || '';
-    const safeUrl = safeHttpUrl(unwrapDdgUrl(rawHref));
-    const title = (anchor.textContent || '').replace(/\s+/g, ' ').trim();
-    if (!safeUrl || !title || seen.has(safeUrl)) continue;
-    seen.add(safeUrl);
-
-    const snippetEl = node.querySelector('.result__snippet');
-    const snippet = (snippetEl?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 260);
-    items.push({
-      title,
-      url: safeUrl,
-      snippet,
-      domain: getDomain(safeUrl),
-    });
-  }
-  return items;
 }
 
 const FOLLOW_UP_PURE_RE =
@@ -201,13 +147,31 @@ function stripFollowUpPrefix(text: string): string {
     .trim();
 }
 
-export function buildSearchQuery(rawUserPrompt: string): string {
-  // Trim very long prompts / pasted code blocks so search queries stay focused and fast
-  const cleaned = rawUserPrompt
-    .replace(/```[\s\S]*?```/g, ' ')
+function stripConversationalFillers(query: string): string {
+  // Only apply Chinese conversational cleanup when the query contains Han characters
+  if (!/[\u4e00-\u9fff]/.test(query)) return query;
+  const simplified = query
+    .replace(/[，,。！？!?；;：:]+/g, ' ')
+    .replace(
+      /^(请问|麻烦|帮我|给我|你能|可以)?\s*(查一下|搜一下|找一下|问一下|看看|说说|介绍下|介绍一下)?\s*(有没有什么|有没有|有没用|有木有|有啥)?/i,
+      '',
+    )
+    .replace(/\s+(有没有什么|有没有|有没用|有木有|有啥)/g, ' ')
+    .replace(/(好看的|好用的|好玩的|推荐几[个本部篇款]|推荐一下|推荐下)/g, ' ')
+    .replace(/\s+(的|吗|呢|啊|吧|呀|嘛)(?=\s|$)/g, ' ')
+    .replace(/(吗|呢|啊|吧|呀|嘛|的)$/g, '')
     .replace(/\s+/g, ' ')
     .trim();
-  return cleaned.slice(0, 160);
+  return simplified.length >= 2 ? simplified : query;
+}
+
+export function buildSearchQuery(rawUserPrompt: string): string {
+  // Trim very long prompts / pasted code blocks so search queries stay focused and fast
+  return rawUserPrompt
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 160);
 }
 
 /**
@@ -254,7 +218,7 @@ export async function performWebSearch(
   signal?: AbortSignal,
 ): Promise<WebSearchMeta> {
   const startedAt = Date.now();
-  const baseQuery = buildSearchQuery(rawQuery);
+  const baseQuery = stripConversationalFillers(buildSearchQuery(rawQuery));
   const engine = searchSettings.engine || 'bing';
   const maxResults = Math.min(10, Math.max(1, Math.round(searchSettings.maxResults || 6)));
 
@@ -303,7 +267,7 @@ export async function performWebSearch(
       let sawChallenge = false;
 
       const tryBingHost = async (host: string): Promise<WebSearchResultItem[]> => {
-        const htmlUrl = `${host}/search?q=${encodeURIComponent(query)}${langParam}&count=${countParam}`;
+        const htmlUrl = `${host}/search?q=${encodeURIComponent(query)}${langParam}&adlt=strict&count=${countParam}`;
         const htmlRes = await smartFetch(
           htmlUrl,
           {
@@ -334,7 +298,7 @@ export async function performWebSearch(
         if (controller.signal.aborted) return [];
 
         // Fallback to Bing RSS on the same host when HTML returns no parseable cards
-        const rssUrl = `${host}/search?format=rss&q=${encodeURIComponent(query)}${langParam}&count=${countParam}`;
+        const rssUrl = `${host}/search?format=rss&q=${encodeURIComponent(query)}${langParam}&adlt=strict&count=${countParam}`;
         const rssRes = await smartFetch(
           rssUrl,
           {
@@ -383,28 +347,6 @@ export async function performWebSearch(
           const uniqStatuses = [...new Set(lastStatuses)].join('/');
           specificError = `Bing 未返回可解析结果（HTTP ${uniqStatuses}，HTML/RSS 均为空；可切换网络节点或配置自定义搜索 API）`;
         }
-      }
-    } else if (engine === 'duckduckgo') {
-      const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
-      const res = await smartFetch(
-        url,
-        {
-          method: 'GET',
-          headers: {
-            Accept: 'text/html,application/xhtml+xml',
-            'User-Agent':
-              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-          },
-          signal: controller.signal,
-        },
-        requestOptions,
-      );
-      if (!res.ok) throw new Error(`DuckDuckGo 搜索返回 HTTP ${res.status}`);
-      const html = await res.text();
-      results = parseDuckDuckGoHtml(html, maxResults);
-      if (results.length === 0 && isDuckDuckGoChallenge(html)) {
-        failed = true;
-        specificError = 'DuckDuckGo 当前触发了人机验证，无法直接抓取；请切换为 Bing 或自定义搜索 API。';
       }
     } else if (engine === 'custom') {
       const rawCustomUrl = (searchSettings.customUrl || '').trim().replace(/\/+$/, '');
@@ -522,7 +464,7 @@ export async function performWebSearch(
     const rawMsg = err instanceof Error ? err.message : String(err);
     const isBrowserCors =
       !isTauriRuntime() &&
-      (engine === 'bing' || engine === 'duckduckgo') &&
+      engine === 'bing' &&
       /failed to fetch|networkerror|load failed|cors/i.test(rawMsg);
     const msg = isAbort
       ? '搜索超时（14 秒）'

@@ -1865,7 +1865,7 @@ export const useChatStore = create<ChatState>()(
                   customUrl: base.customUrl || (base.searxngUrl ? `${base.searxngUrl.replace(/\/+$/, '')}/search` : ''),
                 };
               }
-              if (rawEngine !== 'bing' && rawEngine !== 'duckduckgo' && rawEngine !== 'custom') {
+              if (rawEngine !== 'bing' && rawEngine !== 'custom') {
                 return { ...base, engine: 'bing' as const };
               }
               return base;

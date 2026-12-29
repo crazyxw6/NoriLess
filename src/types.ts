@@ -28,7 +28,7 @@ export type SoundStyle =
 
 export type ProxyMode = 'system' | 'custom' | 'none';
 
-export type WebSearchEngine = 'bing' | 'duckduckgo' | 'custom';
+export type WebSearchEngine = 'bing' | 'custom';
 
 export type CustomSearchAuthHeader = 'bearer' | 'x-api-key';
 
