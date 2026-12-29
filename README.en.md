@@ -37,7 +37,7 @@
 
 No bloated workspaces, no forced accounts, no built-in proxy promos, no telemetry. Just a fast, quiet, secure chat experience across **OpenAI-compatible**, **Anthropic Claude**, and **Google Gemini** APIs — with built-in **reversible local privacy redaction** before your messages ever leave your machine.
 
-> If you enjoy NoriLess, consider giving it a **star ⭐** — it helps more people discover a calm, minimal AI client.
+> A small personal open-source project — if you find it useful, feel free to leave a star.
 
 ---
 
@@ -57,7 +57,7 @@ Inspect every masked item side-by-side (masked preview vs. actual outbound paylo
 
 ---
 
-## ✨ Why NoriLess?
+## ✨ At a Glance
 
 | | NoriLess |
 | :--- | :--- |
@@ -123,9 +123,10 @@ npm run preview
 
 | Shortcut | Action |
 | :--- | :--- |
-| `Ctrl + K` | New conversation |
-| `Ctrl + /` | Search conversations in sidebar |
+| `Ctrl + N` | New conversation |
+| `Ctrl + K` | Search conversations in sidebar |
 | `Ctrl + F` | Search inside current conversation |
+| `Ctrl + B` | Toggle sidebar |
 | `Ctrl + ,` | Open settings |
 | Double `Esc` | Stop streaming (anti-accidental trigger) |
 
