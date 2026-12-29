@@ -873,10 +873,18 @@ export const MessageItem = memo(function MessageItem({
                 {message.webSearch.durationMs > 0 && (
                   <span>{(message.webSearch.durationMs / 1000).toFixed(1)}s</span>
                 )}
-                <span>
+                <span
+                  className={
+                    message.webSearch.results.length === 0 && message.webSearch.failed
+                      ? 'text-amber-600 dark:text-amber-300'
+                      : undefined
+                  }
+                >
                   {message.webSearch.results.length > 0
                     ? `${message.webSearch.results.length} 条结果`
-                    : '无结果'}
+                    : message.webSearch.failed
+                      ? '搜索失败'
+                      : '无结果'}
                 </span>
                 {searchOpen ? (
                   <ChevronDown className="h-3.5 w-3.5 opacity-60" />
@@ -885,6 +893,15 @@ export const MessageItem = memo(function MessageItem({
                 )}
               </div>
             </div>
+
+            {!searchOpen && message.webSearch.results.length === 0 && message.webSearch.error && (
+              <div
+                className="border-t px-3 py-1.5 text-[11px] text-amber-600 dark:text-amber-300"
+                style={{ borderColor: 'var(--border-subtle)' }}
+              >
+                {message.webSearch.error}
+              </div>
+            )}
 
             {searchOpen && (
               <div className="space-y-1.5 border-t px-3 py-2.5" style={{ borderColor: 'var(--border-subtle)' }}>

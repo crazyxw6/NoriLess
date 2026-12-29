@@ -5,7 +5,7 @@ import type {
   WebSearchResultItem,
   WebSearchSettings,
 } from '../types';
-import { smartFetch, type RequestOptions } from './api';
+import { isTauriRuntime, smartFetch, type RequestOptions } from './api';
 import { createRedactionContext, redactText } from './privacy';
 
 export const WEB_SEARCH_ENGINES: Array<{
@@ -20,13 +20,13 @@ export const WEB_SEARCH_ENGINES: Array<{
     id: 'bing',
     name: 'Bing',
     badge: '免 Key',
-    desc: '直接检索微软必应网页结果，开箱即用',
+    desc: '直接检索微软必应网页结果，开箱即用（含 RSS 回退）',
   },
   {
     id: 'duckduckgo',
     name: 'DuckDuckGo',
     badge: '免 Key',
-    desc: '隐私友好的免 Key 网页搜索（海外网络更稳）',
+    desc: '隐私友好的免 Key 网页搜索（部分网络可能触发人机验证）',
   },
   {
     id: 'custom',
@@ -56,6 +56,26 @@ function getDomain(urlStr: string): string {
   }
 }
 
+function unwrapBingUrl(rawHref: string): string {
+  try {
+    const u = new URL(rawHref);
+    if (u.hostname.toLowerCase().endsWith('bing.com') && u.pathname.startsWith('/ck/')) {
+      const enc = u.searchParams.get('u');
+      if (enc && enc.startsWith('a1')) {
+        const b64 = enc.slice(2).replace(/-/g, '+').replace(/_/g, '/');
+        const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
+        const bin = atob(padded);
+        const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+        const decoded = new TextDecoder().decode(bytes);
+        if (safeHttpUrl(decoded)) return decoded;
+      }
+    }
+  } catch {
+    // keep original href
+  }
+  return rawHref;
+}
+
 function parseBingHtml(html: string, maxResults: number): WebSearchResultItem[] {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   const items: WebSearchResultItem[] = [];
@@ -66,7 +86,7 @@ function parseBingHtml(html: string, maxResults: number): WebSearchResultItem[] 
     if (items.length >= maxResults) break;
     const anchor = li.querySelector('h2 a');
     const href = anchor?.getAttribute('href') || '';
-    const safeUrl = safeHttpUrl(href);
+    const safeUrl = safeHttpUrl(unwrapBingUrl(href));
     const title = (anchor?.textContent || '').replace(/\s+/g, ' ').trim();
     if (!safeUrl || !title || seen.has(safeUrl)) continue;
     seen.add(safeUrl);
@@ -81,6 +101,48 @@ function parseBingHtml(html: string, maxResults: number): WebSearchResultItem[] 
     });
   }
   return items;
+}
+
+function parseBingRss(xml: string, maxResults: number): WebSearchResultItem[] {
+  const doc = new DOMParser().parseFromString(xml, 'application/xml');
+  if (doc.querySelector('parsererror')) return [];
+  const items: WebSearchResultItem[] = [];
+  const seen = new Set<string>();
+
+  const nodes = doc.querySelectorAll('item');
+  for (const item of nodes) {
+    if (items.length >= maxResults) break;
+    const rawLink = (item.querySelector('link')?.textContent || '').trim();
+    const safeUrl = safeHttpUrl(unwrapBingUrl(rawLink));
+    const title = (item.querySelector('title')?.textContent || '').replace(/\s+/g, ' ').trim();
+    if (!safeUrl || !title || seen.has(safeUrl)) continue;
+    seen.add(safeUrl);
+
+    const snippet = (item.querySelector('description')?.textContent || '')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 260);
+    items.push({
+      title,
+      url: safeUrl,
+      snippet,
+      domain: getDomain(safeUrl),
+    });
+  }
+  return items;
+}
+
+function isDuckDuckGoChallenge(html: string): boolean {
+  return (
+    html.includes('anomaly-modal') ||
+    html.includes('challenge-form') ||
+    /bots use DuckDuckGo too/i.test(html)
+  );
+}
+
+function isBingChallenge(html: string): boolean {
+  return html.includes('b_captcha') || html.includes('turnstile') || /are you a robot/i.test(html);
 }
 
 function unwrapDdgUrl(rawHref: string): string {
@@ -123,6 +185,22 @@ function parseDuckDuckGoHtml(html: string, maxResults: number): WebSearchResultI
   return items;
 }
 
+const FOLLOW_UP_PURE_RE =
+  /^(请|麻烦|帮我|那|再|继续|接着|还是|重新)?\s*(查不到|搜不到|找不到|没查到|没搜到|没找到|查不出来|搜不出来|不行|不对|查|搜|搜索|找|看看|查一下|搜一下|找一下|查查看|查询|试试|试下|再来一次|再试一次|重查|继续查|再查|接着查|再搜|继续搜|接着搜|展开|展开说说|详细说说|说说|详细|补充|更多|还有吗|然后呢|了|呢|吧|啊|呀|吗|[？?!！。.,，\s])+$/i;
+
+const FOLLOW_UP_HINT_RE =
+  /^(继续|接着|再查|再搜|再找|再试|还是|刚才|上面|这个|那个|那明天|那后天|那昨天|那北京|那上海|那它|明天呢|后天呢|昨天呢|现在呢|最新呢|然后呢)/i;
+
+function stripFollowUpPrefix(text: string): string {
+  return text
+    .replace(
+      /^(请|麻烦|帮我|那|再|继续|接着|还是|重新)?\s*(查一下|搜一下|找一下|查查看|查询一下|查询|搜索|继续查|再查|接着查|再搜|继续搜|接着搜|查|搜|找)\s*/i,
+      '',
+    )
+    .replace(/[？?!！。.,，\s]+$/g, '')
+    .trim();
+}
+
 export function buildSearchQuery(rawUserPrompt: string): string {
   // Trim very long prompts / pasted code blocks so search queries stay focused and fast
   const cleaned = rawUserPrompt
@@ -130,6 +208,42 @@ export function buildSearchQuery(rawUserPrompt: string): string {
     .replace(/\s+/g, ' ')
     .trim();
   return cleaned.slice(0, 160);
+}
+
+/**
+ * Resolves short follow-up prompts like "继续查" / "明天呢" using the most recent
+ * substantive user message in the conversation so web search stays on topic.
+ */
+export function buildContextualSearchQuery(
+  rawUserPrompt: string,
+  previousUserPrompts: string[] = [],
+): string {
+  const current = buildSearchQuery(rawUserPrompt);
+  if (!current) return '';
+
+  const isPureFollowUp = current.length <= 16 && FOLLOW_UP_PURE_RE.test(current);
+  const isContextualFollowUp =
+    isPureFollowUp || (current.length <= 12 && FOLLOW_UP_HINT_RE.test(current));
+
+  if (!isContextualFollowUp || previousUserPrompts.length === 0) {
+    return current;
+  }
+
+  let anchor = '';
+  for (let i = previousUserPrompts.length - 1; i >= 0; i--) {
+    const candidate = buildSearchQuery(previousUserPrompts[i]);
+    if (!candidate) continue;
+    if (candidate.length <= 16 && FOLLOW_UP_PURE_RE.test(candidate)) continue;
+    anchor = candidate;
+    break;
+  }
+
+  if (!anchor) return current;
+  if (isPureFollowUp) return anchor;
+
+  const extra = stripFollowUpPrefix(current).replace(/呢$/g, '').trim();
+  if (!extra) return anchor;
+  return `${anchor} ${extra}`.slice(0, 160);
 }
 
 export async function performWebSearch(
@@ -173,26 +287,48 @@ export async function performWebSearch(
 
   try {
     let results: WebSearchResultItem[] = [];
+    let failed = false;
+    let specificError: string | undefined;
 
     if (engine === 'bing') {
+      const headers: Record<string, string> = {
+        Accept: 'text/html,application/xhtml+xml',
+        'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      };
       const url = `https://www.bing.com/search?q=${encodeURIComponent(query)}&count=${Math.min(12, maxResults + 4)}`;
-      const res = await smartFetch(
-        url,
-        {
-          method: 'GET',
-          headers: {
-            Accept: 'text/html,application/xhtml+xml',
-            'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
-            'User-Agent':
-              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-          },
-          signal: controller.signal,
-        },
-        requestOptions,
-      );
+      const res = await smartFetch(url, { method: 'GET', headers, signal: controller.signal }, requestOptions);
       if (!res.ok) throw new Error(`Bing 搜索返回 HTTP ${res.status}`);
       const html = await res.text();
       results = parseBingHtml(html, maxResults);
+
+      if (results.length === 0) {
+        if (isBingChallenge(html)) {
+          failed = true;
+          specificError = 'Bing 当前触发了人机验证，请稍后重试、切换网络节点或配置自定义搜索 API。';
+        } else {
+          // Fallback to Bing RSS when HTML markup changes or yields no parseable cards
+          const rssUrl = `https://www.bing.com/search?format=rss&q=${encodeURIComponent(query)}&count=${Math.min(12, maxResults + 4)}`;
+          const rssRes = await smartFetch(
+            rssUrl,
+            {
+              method: 'GET',
+              headers: {
+                Accept: 'application/rss+xml,application/xml,text/xml;q=0.9,*/*;q=0.8',
+                'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+                'User-Agent': headers['User-Agent'],
+              },
+              signal: controller.signal,
+            },
+            requestOptions,
+          ).catch(() => null);
+          if (rssRes?.ok) {
+            const xml = await rssRes.text();
+            results = parseBingRss(xml, maxResults);
+          }
+        }
+      }
     } else if (engine === 'duckduckgo') {
       const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
       const res = await smartFetch(
@@ -211,6 +347,10 @@ export async function performWebSearch(
       if (!res.ok) throw new Error(`DuckDuckGo 搜索返回 HTTP ${res.status}`);
       const html = await res.text();
       results = parseDuckDuckGoHtml(html, maxResults);
+      if (results.length === 0 && isDuckDuckGoChallenge(html)) {
+        failed = true;
+        specificError = 'DuckDuckGo 当前触发了人机验证，无法直接抓取；请切换为 Bing 或自定义搜索 API。';
+      }
     } else if (engine === 'custom') {
       const rawCustomUrl = (searchSettings.customUrl || '').trim().replace(/\/+$/, '');
       if (!rawCustomUrl || !/^https?:\/\//i.test(rawCustomUrl)) {
@@ -316,21 +456,31 @@ export async function performWebSearch(
       durationMs: Date.now() - startedAt,
       results,
       redactedQuery: redactedQuery || undefined,
-      error: results.length === 0 ? '未检索到可用结果（可尝试切换免 Key 引擎、检查自定义搜索配置或开启代理）' : undefined,
+      failed: failed || undefined,
+      error:
+        results.length === 0
+          ? specificError || '未检索到可用结果（可尝试切换引擎、检查自定义搜索配置或开启代理）'
+          : undefined,
     };
   } catch (err) {
-    const msg =
-      (err as { name?: string })?.name === 'AbortError'
-        ? '搜索超时（14 秒）'
-        : err instanceof Error
-          ? err.message
-          : String(err);
+    const isAbort = (err as { name?: string })?.name === 'AbortError';
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    const isBrowserCors =
+      !isTauriRuntime() &&
+      (engine === 'bing' || engine === 'duckduckgo') &&
+      /failed to fetch|networkerror|load failed|cors/i.test(rawMsg);
+    const msg = isAbort
+      ? '搜索超时（14 秒）'
+      : isBrowserCors
+        ? '网页版受浏览器跨域（CORS）限制，无法直连免 Key 搜索引擎；请使用 Windows 客户端或配置支持 CORS 的自定义搜索 API。'
+        : rawMsg;
     return {
       query,
       engine,
       durationMs: Date.now() - startedAt,
       results: [],
       redactedQuery: redactedQuery || undefined,
+      failed: true,
       error: msg,
     };
   } finally {
@@ -339,11 +489,31 @@ export async function performWebSearch(
   }
 }
 
+export function formatCurrentLocalDateTime(now = new Date()): string {
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  const hours = String(now.getHours()).padStart(2, '0');
+  const minutes = String(now.getMinutes()).padStart(2, '0');
+  const weekdays = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+  const weekday = weekdays[now.getDay()];
+  const tzOffsetMin = -now.getTimezoneOffset();
+  const tzSign = tzOffsetMin >= 0 ? '+' : '-';
+  const tzAbs = Math.abs(tzOffsetMin);
+  const tzHours = Math.floor(tzAbs / 60);
+  const tzMins = tzAbs % 60;
+  const tzLabel = tzMins ? `UTC${tzSign}${tzHours}:${String(tzMins).padStart(2, '0')}` : `UTC${tzSign}${tzHours}`;
+  return `${year}年${month}月${day}日（${weekday}）${hours}:${minutes}（${tzLabel}）`;
+}
+
 export function formatSearchContextForPrompt(meta: WebSearchMeta): string {
-  if (!meta.results || meta.results.length === 0) return '';
-  const today = new Date().toISOString().slice(0, 10);
+  const nowText = formatCurrentLocalDateTime();
+  if (!meta.results || meta.results.length === 0) {
+    const reason = meta.error ? `：${meta.error}` : '';
+    return `系统已尝试联网搜索（${meta.engine}，查询词：“${meta.query}”，当前本机时间：${nowText}），但本次未获取到可用网页结果${reason}。请如实向用户说明本次联网检索未返回结果，不要编造实时网页内容或无法点击的“点这里”链接；若问题仅涉及当前公历日期或星期，可直接使用上述本机时间。`;
+  }
   const lines = meta.results.map(
     (r, idx) => `[${idx + 1}] ${r.title}\nURL: ${r.url}\n${r.snippet ? `摘要: ${r.snippet}` : ''}`,
   );
-  return `以下是通过联网搜索（${meta.engine}，查询词：“${meta.query}”，日期：${today}）获得的最新参考资料。请优先结合这些资料准确回答，并在相关处用 Markdown 链接（如 [来源](URL)）简洁标注来源；若资料不足请如实说明：\n\n${lines.join('\n\n')}`;
+  return `以下是通过联网搜索（${meta.engine}，查询词：“${meta.query}”，当前本机时间：${nowText}）获得的最新参考资料。请优先结合这些资料准确回答，并在相关处用 Markdown 链接（如 [来源](URL)）简洁标注来源；若资料不足请如实说明：\n\n${lines.join('\n\n')}`;
 }

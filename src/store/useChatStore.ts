@@ -26,7 +26,12 @@ import {
 import { streamChatCompletion } from '../lib/api';
 import { detectMediaModelKind } from '../lib/mediaGen';
 import { mergeShortcutSettings } from '../lib/shortcuts';
-import { formatSearchContextForPrompt, performWebSearch } from '../lib/webSearch';
+import {
+  buildContextualSearchQuery,
+  formatCurrentLocalDateTime,
+  formatSearchContextForPrompt,
+  performWebSearch,
+} from '../lib/webSearch';
 import { playCompletionSound } from '../lib/sound';
 import {
   decryptSecret,
@@ -851,9 +856,19 @@ export const useChatStore = create<ChatState>()(
 
           const webSearchCfg = settings.webSearch ?? DEFAULT_SETTINGS.webSearch;
           const isMediaModel = provider.protocol === 'openai' && detectMediaModelKind(model) !== null;
+          let addedSearchPrompt = false;
           if (webSearchCfg?.enabled && !isMediaModel && lastUserMsg?.content?.trim()) {
-            const searchMeta = await performWebSearch(
+            const lastUserIdx = historyBeforeAssistant.lastIndexOf(lastUserMsg);
+            const previousUserPrompts = historyBeforeAssistant
+              .slice(0, lastUserIdx >= 0 ? lastUserIdx : historyBeforeAssistant.length)
+              .filter((m) => m.role === 'user' && m.content?.trim())
+              .map((m) => m.content);
+            const contextualQuery = buildContextualSearchQuery(
               lastUserMsg.content,
+              previousUserPrompts,
+            );
+            const searchMeta = await performWebSearch(
+              contextualQuery || lastUserMsg.content,
               webSearchCfg,
               requestOpts,
               settings.privacy ?? DEFAULT_SETTINGS.privacy,
@@ -872,9 +887,12 @@ export const useChatStore = create<ChatState>()(
             set((state) => ({
               requestLogs: [searchLog, ...state.requestLogs].slice(0, 500),
             }));
-            if (searchMeta.results.length > 0) {
-              extraPromptParts.push(formatSearchContextForPrompt(searchMeta));
-            }
+            extraPromptParts.push(formatSearchContextForPrompt(searchMeta));
+            addedSearchPrompt = true;
+          }
+
+          if (!isMediaModel && !addedSearchPrompt) {
+            extraPromptParts.push(`当前本机时间：${formatCurrentLocalDateTime()}。`);
           }
 
           const effectiveAssistant: AssistantPreset | undefined = convOverrides

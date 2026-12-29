@@ -57,6 +57,7 @@ export interface WebSearchMeta {
   durationMs: number;
   results: WebSearchResultItem[];
   error?: string;
+  failed?: boolean;
   redactedQuery?: boolean;
 }
 
