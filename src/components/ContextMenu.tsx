@@ -3,22 +3,28 @@ import {
   CheckSquare,
   ClipboardPaste,
   Copy,
+  Download,
   ExternalLink,
+  Image as ImageIcon,
   Link2,
   Scissors,
 } from 'lucide-react';
 import { openExternalUrl } from '../lib/openExternal';
+import { copyImageToClipboard, saveImageAsFile } from '../lib/imageActions';
 
 interface MenuTargetState {
   x: number;
   y: number;
-  kind: 'input' | 'selection' | 'link';
+  kind: 'input' | 'selection' | 'link' | 'image';
   element?: HTMLInputElement | HTMLTextAreaElement;
   selectedText: string;
   hasSelection: boolean;
   isPassword: boolean;
   isReadOnly: boolean;
   linkUrl?: string;
+  imageSrc?: string;
+  imageOriginalUrl?: string;
+  imageAlt?: string;
 }
 
 function setReactInputValue(
@@ -57,6 +63,27 @@ export function ContextMenuHost() {
 
       // Allow native controls inside <video> so users can access native playback options
       if (target.closest('video')) return;
+
+      // Right-click on chat/preview image (ignore tiny decorative mascot icons)
+      const imgEl = target.closest('img') as HTMLImageElement | null;
+      if (imgEl && imgEl.getAttribute('aria-hidden') !== 'true' && imgEl.naturalWidth > 48) {
+        e.preventDefault();
+        const rawSrc = imgEl.currentSrc || imgEl.src || '';
+        const originalUrl = imgEl.dataset.originalUrl || (/^https?:\/\//i.test(rawSrc) ? rawSrc : undefined);
+        setMenu({
+          x: e.clientX,
+          y: e.clientY,
+          kind: 'image',
+          selectedText: '',
+          hasSelection: false,
+          isPassword: false,
+          isReadOnly: true,
+          imageSrc: rawSrc,
+          imageOriginalUrl: originalUrl,
+          imageAlt: imgEl.alt || 'noriless-image',
+        });
+        return;
+      }
 
       const inputEl = target.closest('input, textarea') as
         | HTMLInputElement
@@ -227,8 +254,7 @@ export function ContextMenuHost() {
     }
   };
 
-  const handleCopyLink = async () => {
-    const url = menu.linkUrl;
+  const handleCopyLink = async (url?: string) => {
     setMenu(null);
     if (!url) return;
     try {
@@ -238,11 +264,35 @@ export function ContextMenuHost() {
     }
   };
 
-  const handleOpenLink = () => {
-    const url = menu.linkUrl;
+  const handleOpenLink = (url?: string) => {
     setMenu(null);
     if (!url) return;
     void openExternalUrl(url);
+  };
+
+  const handleSaveImage = async () => {
+    const src = menu.imageSrc;
+    const orig = menu.imageOriginalUrl;
+    const alt = menu.imageAlt;
+    setMenu(null);
+    if (!src) return;
+    try {
+      await saveImageAsFile(src, alt, orig);
+    } catch {
+      // ignore cancelled/failed save
+    }
+  };
+
+  const handleCopyImage = async () => {
+    const src = menu.imageSrc;
+    const orig = menu.imageOriginalUrl;
+    setMenu(null);
+    if (!src) return;
+    try {
+      await copyImageToClipboard(src, orig);
+    } catch {
+      // ignore clipboard errors
+    }
   };
 
   const rowClass =
@@ -262,6 +312,48 @@ export function ContextMenuHost() {
       }}
       onContextMenu={(e) => e.preventDefault()}
     >
+      {menu.kind === 'image' && (
+        <>
+          <button type="button" onClick={() => void handleSaveImage()} className={rowClass}>
+            <span className="inline-flex items-center gap-2">
+              <Download className="h-3.5 w-3.5 opacity-75" />
+              <span>图片另存为...</span>
+            </span>
+          </button>
+          <button type="button" onClick={() => void handleCopyImage()} className={rowClass}>
+            <span className="inline-flex items-center gap-2">
+              <ImageIcon className="h-3.5 w-3.5 opacity-75" />
+              <span>复制图片</span>
+            </span>
+          </button>
+          {menu.imageOriginalUrl && (
+            <>
+              <div className="my-1 border-t" style={{ borderColor: 'var(--border-subtle)' }} />
+              <button
+                type="button"
+                onClick={() => void handleCopyLink(menu.imageOriginalUrl)}
+                className={rowClass}
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Link2 className="h-3.5 w-3.5 opacity-75" />
+                  <span>复制图片链接</span>
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleOpenLink(menu.imageOriginalUrl)}
+                className={rowClass}
+              >
+                <span className="inline-flex items-center gap-2">
+                  <ExternalLink className="h-3.5 w-3.5 opacity-75" />
+                  <span>在新窗口打开</span>
+                </span>
+              </button>
+            </>
+          )}
+        </>
+      )}
+
       {menu.kind === 'input' && (
         <>
           <button
@@ -333,13 +425,13 @@ export function ContextMenuHost() {
 
       {menu.kind === 'link' && (
         <>
-          <button type="button" onClick={() => void handleCopyLink()} className={rowClass}>
+          <button type="button" onClick={() => void handleCopyLink(menu.linkUrl)} className={rowClass}>
             <span className="inline-flex items-center gap-2">
               <Link2 className="h-3.5 w-3.5 opacity-75" />
               <span>复制链接</span>
             </span>
           </button>
-          <button type="button" onClick={handleOpenLink} className={rowClass}>
+          <button type="button" onClick={() => handleOpenLink(menu.linkUrl)} className={rowClass}>
             <span className="inline-flex items-center gap-2">
               <ExternalLink className="h-3.5 w-3.5 opacity-75" />
               <span>在新窗口打开</span>

@@ -52,6 +52,8 @@ import { createRedactionContext, redactText } from '../lib/privacy';
 import { Select } from './Select';
 import { ModelIcon } from './ModelIcon';
 import { UsageTab } from './UsageTab';
+import { MemoryTab } from './MemoryTab';
+import { getEffectiveCapabilities } from '../lib/modelCapabilities';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { confirmDialog } from './ConfirmDialog';
 import { LANGUAGE_OPTIONS, useI18n } from '../lib/i18n';
@@ -115,6 +117,7 @@ export function SettingsModal() {
   }> = [
     { id: 'providers', label: t.tabProviders, icon: Server },
     { id: 'assistants', label: t.tabAssistants, icon: Bot },
+    { id: 'memory', label: t.tabMemory, icon: Brain },
     { id: 'appearance', label: t.tabAppearance, icon: Palette },
     { id: 'proxy', label: t.tabProxy, icon: Globe },
     { id: 'privacy', label: t.tabPrivacy, icon: ShieldCheck },
@@ -195,6 +198,7 @@ export function SettingsModal() {
           <div ref={contentRef} className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
             {settingsTab === 'providers' && <ProvidersTab />}
             {settingsTab === 'assistants' && <AssistantsTab />}
+            {settingsTab === 'memory' && <MemoryTab />}
             {settingsTab === 'appearance' && <AppearanceTab />}
             {settingsTab === 'proxy' && <ProxyTab />}
             {settingsTab === 'privacy' && <PrivacyTab />}
@@ -537,7 +541,7 @@ function ProvidersTab() {
                   onClick={() => {
                     if (!providerReorder.isDragging) setSelectedId(p.id);
                   }}
-                  className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 text-left"
+                  className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-lg text-left outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
                 >
                   <span className="flex min-w-0 items-center gap-2">
                     <ModelIcon name={p.id} fallbackName={p.name} size={18} />
@@ -647,15 +651,27 @@ function ProvidersTab() {
             )}
           </div>
 
-          <div className="flex items-center gap-2">
-            <label className="flex cursor-pointer items-center gap-2 text-xs">
-              <input
-                type="checkbox"
-                checked={selected.enabled}
-                onChange={(e) => updateProvider(selected.id, { enabled: e.target.checked })}
-                className="h-4 w-4 accent-[var(--accent)]"
-              />
-              <span>{t.enable}</span>
+          <div className="flex items-center gap-2.5">
+            <label
+              className="flex cursor-pointer items-center gap-2 rounded-full px-2 py-1 text-xs transition hover:bg-[var(--bg-hover)]"
+              title={selected.enabled ? '已启用此服务商（点击关闭）' : '已停用此服务商（点击启用）'}
+            >
+              <span
+                className="font-medium"
+                style={{ color: selected.enabled ? 'var(--text-primary)' : 'var(--text-muted)' }}
+              >
+                {t.enable}
+              </span>
+              <span className="relative inline-flex shrink-0 items-center">
+                <input
+                  type="checkbox"
+                  checked={selected.enabled}
+                  onChange={(e) => updateProvider(selected.id, { enabled: e.target.checked })}
+                  className="peer sr-only"
+                />
+                <span className="h-5 w-9 rounded-full bg-zinc-400/40 transition-colors duration-200 peer-checked:bg-[var(--accent)] peer-focus-visible:ring-2 peer-focus-visible:ring-[var(--accent)]/40" />
+                <span className="absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform duration-200 peer-checked:translate-x-4" />
+              </span>
             </label>
             {providers.length > 1 && (
               <button
@@ -1218,34 +1234,54 @@ function ProvidersTab() {
                         )}
                       </div>
                       {(() => {
-                        const cap = selected.modelCapabilities?.[m];
-                        if (!cap) return null;
+                        const explicit = selected.modelCapabilities?.[m];
+                        const eff = getEffectiveCapabilities(m, explicit);
+                        if (eff.isMedia) return null;
+
+                        const toggleCap = (key: 'vision' | 'reasoning') => {
+                          const nextVal = !eff[key];
+                          const nextCaps = { ...(selected.modelCapabilities ?? {}) };
+                          nextCaps[m] = {
+                            ...(nextCaps[m] ?? {}),
+                            [key]: nextVal,
+                          };
+                          updateProvider(selected.id, { modelCapabilities: nextCaps });
+                        };
+
                         return (
                           <span className="flex shrink-0 items-center gap-1">
-                            {cap.vision !== undefined && (
-                              <span
-                                className={`inline-flex h-5 w-5 items-center justify-center rounded-md ${
-                                  cap.vision
-                                    ? 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-300'
-                                    : 'bg-zinc-500/15 text-zinc-400 line-through opacity-60'
-                                }`}
-                                title={cap.vision ? '已标记支持看图' : '已标记不支持看图'}
-                              >
-                                <Eye className="h-3 w-3" />
-                              </span>
-                            )}
-                            {cap.reasoning !== undefined && (
-                              <span
-                                className={`inline-flex h-5 w-5 items-center justify-center rounded-md ${
-                                  cap.reasoning
-                                    ? 'bg-violet-500/12 text-violet-600 dark:text-violet-300'
-                                    : 'bg-zinc-500/15 text-zinc-400 line-through opacity-60'
-                                }`}
-                                title={cap.reasoning ? '已标记支持深度思考' : '已标记不支持深度思考'}
-                              >
-                                <Brain className="h-3 w-3" />
-                              </span>
-                            )}
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleCap('vision');
+                              }}
+                              className={`inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium transition ${
+                                eff.vision
+                                  ? 'bg-emerald-500/14 text-emerald-600 hover:bg-emerald-500/24 dark:text-emerald-300'
+                                  : 'bg-zinc-500/12 text-zinc-400 opacity-65 hover:bg-zinc-500/20 hover:opacity-100'
+                              }`}
+                              title={`${eff.vision ? '支持看图' : '不支持看图'}（${eff.visionSource === 'manual' ? '已手动设置' : '自动识别'}，点击切换）`}
+                            >
+                              <Eye className="h-2.5 w-2.5" />
+                              <span>看图</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleCap('reasoning');
+                              }}
+                              className={`inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium transition ${
+                                eff.reasoning
+                                  ? 'bg-violet-500/14 text-violet-600 hover:bg-violet-500/24 dark:text-violet-300'
+                                  : 'bg-zinc-500/12 text-zinc-400 opacity-65 hover:bg-zinc-500/20 hover:opacity-100'
+                              }`}
+                              title={`${eff.reasoning ? '支持推理/深度思考' : '未启用推理'}（${eff.reasoningSource === 'manual' ? '已手动设置' : '自动识别'}，点击切换）`}
+                            >
+                              <Brain className="h-2.5 w-2.5" />
+                              <span>推理</span>
+                            </button>
                           </span>
                         );
                       })()}
@@ -2299,12 +2335,16 @@ function ProxyTab() {
                 开启后，发消息前会先检索网页参考资料并自动脱敏搜索词；也可以在输入框下方随时开关。
               </div>
             </div>
-            <input
-              type="checkbox"
-              checked={webSearch.enabled}
-              onChange={(e) => updateWebSearch({ enabled: e.target.checked })}
-              className="h-4 w-4 shrink-0 accent-[var(--accent)]"
-            />
+            <span className="relative inline-flex shrink-0 items-center">
+              <input
+                type="checkbox"
+                checked={webSearch.enabled}
+                onChange={(e) => updateWebSearch({ enabled: e.target.checked })}
+                className="peer sr-only"
+              />
+              <span className="h-5 w-9 rounded-full bg-zinc-400/40 transition-colors duration-200 peer-checked:bg-[var(--accent)] peer-focus-visible:ring-2 peer-focus-visible:ring-[var(--accent)]/40" />
+              <span className="absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform duration-200 peer-checked:translate-x-4" />
+            </span>
           </label>
 
           <div className="space-y-3 rounded-2xl border p-4" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -2481,12 +2521,16 @@ function ProxyTab() {
               {t.enableLocalForwardDesc}
             </div>
           </div>
-          <input
-            type="checkbox"
-            checked={settings.useLocalProxy}
-            onChange={(e) => updateSettings({ useLocalProxy: e.target.checked })}
-            className="h-4 w-4 shrink-0 accent-[var(--accent)]"
-          />
+          <span className="relative inline-flex shrink-0 items-center">
+            <input
+              type="checkbox"
+              checked={settings.useLocalProxy}
+              onChange={(e) => updateSettings({ useLocalProxy: e.target.checked })}
+              className="peer sr-only"
+            />
+            <span className="h-5 w-9 rounded-full bg-zinc-400/40 transition-colors duration-200 peer-checked:bg-[var(--accent)] peer-focus-visible:ring-2 peer-focus-visible:ring-[var(--accent)]/40" />
+            <span className="absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform duration-200 peer-checked:translate-x-4" />
+          </span>
         </label>
 
         <div className="space-y-3 rounded-2xl border p-4" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -3055,12 +3099,16 @@ function GeneralTab() {
           style={{ borderColor: 'var(--border-subtle)' }}
         >
           <span>导出备份时包含 API Key（默认关闭以防密钥泄露）</span>
-          <input
-            type="checkbox"
-            checked={exportIncludeKeys}
-            onChange={(e) => setExportIncludeKeys(e.target.checked)}
-            className="h-4 w-4 shrink-0 accent-[var(--accent)]"
-          />
+          <span className="relative inline-flex shrink-0 items-center">
+            <input
+              type="checkbox"
+              checked={exportIncludeKeys}
+              onChange={(e) => setExportIncludeKeys(e.target.checked)}
+              className="peer sr-only"
+            />
+            <span className="h-5 w-9 rounded-full bg-zinc-400/40 transition-colors duration-200 peer-checked:bg-[var(--accent)] peer-focus-visible:ring-2 peer-focus-visible:ring-[var(--accent)]/40" />
+            <span className="absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform duration-200 peer-checked:translate-x-4" />
+          </span>
         </label>
 
         <div className="flex flex-wrap gap-2">
@@ -3854,7 +3902,7 @@ function PrivacyTab() {
       <section className="space-y-3">
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
-            本地隐私脱敏（参考 magpie 架构）
+            本地隐私脱敏
           </h3>
           <span
             className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium"
@@ -3884,7 +3932,7 @@ function PrivacyTab() {
 
         <ToggleRow
           title="仿形脱敏（密钥保持原格式）"
-          description="参考 magpie：将 sk-proj-xxxx 替换为相同前缀与长度的假密钥，不破坏代码格式校验，AI 也不会追问占位符"
+          description="将 sk-proj-xxxx 替换为相同前缀与长度的假密钥，不破坏代码格式校验，AI 也不会追问占位符"
           checked={privacy.shapePreserving}
           onChange={(shapePreserving) => patchPrivacy({ shapePreserving })}
         />
@@ -4120,12 +4168,16 @@ function ToggleRow({
           {description}
         </div>
       </div>
-      <input
-        type="checkbox"
-        checked={checked}
-        onChange={(e) => onChange(e.target.checked)}
-        className="h-4 w-4 shrink-0 accent-[var(--accent)]"
-      />
+      <span className="relative inline-flex shrink-0 items-center">
+        <input
+          type="checkbox"
+          checked={checked}
+          onChange={(e) => onChange(e.target.checked)}
+          className="peer sr-only"
+        />
+        <span className="h-5 w-9 rounded-full bg-zinc-400/40 transition-colors duration-200 peer-checked:bg-[var(--accent)] peer-focus-visible:ring-2 peer-focus-visible:ring-[var(--accent)]/40" />
+        <span className="absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform duration-200 peer-checked:translate-x-4" />
+      </span>
     </label>
   );
 }

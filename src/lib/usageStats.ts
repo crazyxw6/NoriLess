@@ -1,4 +1,4 @@
-import type { Conversation } from '../types';
+import type { Conversation, RequestLogEntry } from '../types';
 
 export type UsageRange = 'today' | '7d' | '30d' | 'all';
 
@@ -296,4 +296,67 @@ export function computeUsageSummary(
     availableProviders: [...availProvMap.entries()].map(([key, name]) => ({ key, name })),
     availableModels: [...availModelsSet].sort((a, b) => a.localeCompare(b)),
   };
+}
+
+export interface RequestCategoryCounts {
+  success: number;
+  error: number;
+  total: number;
+}
+
+export interface ProviderRequestRow {
+  key: string;
+  providerName: string;
+  success: number;
+  error: number;
+  total: number;
+}
+
+export interface RequestStatsSummary {
+  model: RequestCategoryCounts;
+  search: RequestCategoryCounts;
+  byProvider: ProviderRequestRow[];
+  filteredLogs: RequestLogEntry[];
+}
+
+export function computeRequestStats(
+  logs: RequestLogEntry[],
+  range: UsageRange,
+): RequestStatsSummary {
+  const cutoff = getRangeCutoff(range);
+  const filteredLogs = logs.filter((l) => l.timestamp >= cutoff);
+
+  const model: RequestCategoryCounts = { success: 0, error: 0, total: 0 };
+  const search: RequestCategoryCounts = { success: 0, error: 0, total: 0 };
+  const provMap = new Map<string, ProviderRequestRow>();
+
+  for (const log of filteredLogs) {
+    if (log.kind === 'search') {
+      search.total += 1;
+      if (log.status === 'success') search.success += 1;
+      else search.error += 1;
+      continue;
+    }
+
+    model.total += 1;
+    if (log.status === 'success') model.success += 1;
+    else model.error += 1;
+
+    const pKey = log.providerId || log.providerName || 'default';
+    const pName = log.providerName || pKey || '默认服务商';
+    let row = provMap.get(pKey);
+    if (!row) {
+      row = { key: pKey, providerName: pName, success: 0, error: 0, total: 0 };
+      provMap.set(pKey, row);
+    }
+    row.total += 1;
+    if (log.status === 'success') row.success += 1;
+    else row.error += 1;
+  }
+
+  const byProvider = [...provMap.values()].sort(
+    (a, b) => b.total - a.total || b.error - a.error,
+  );
+
+  return { model, search, byProvider, filteredLogs };
 }

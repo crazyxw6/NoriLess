@@ -27,6 +27,8 @@ import { MarkdownRenderer } from './MarkdownRenderer';
 import { ModelIcon } from './ModelIcon';
 import { useI18n } from '../lib/i18n';
 import { Tooltip } from './Tooltip';
+import { confirmDialog } from './ConfirmDialog';
+import { getImage, IDB_IMAGE_PREFIX, isIdbImageRef } from '../lib/imageStore';
 import { isImeComposing } from '../lib/ime';
 import { safeFilename } from '../lib/export';
 import { formatExactTokens } from '../lib/contextWindow';
@@ -50,6 +52,86 @@ interface MessageItemProps {
   onSaveEditOnly?: (conversationId: string, id: string, newContent: string) => void;
   onFork?: (conversationId: string, id: string) => void;
   onDelete: (conversationId: string, id: string) => void;
+}
+
+function UserImageAttachment({
+  dataUrl,
+  name,
+  onPreview,
+}: {
+  dataUrl: string;
+  name: string;
+  onPreview: (url: string) => void;
+}) {
+  const isRef = isIdbImageRef(dataUrl);
+  const [resolvedUrl, setResolvedUrl] = useState<string | null>(isRef ? null : dataUrl);
+  const [missing, setMissing] = useState(false);
+
+  useEffect(() => {
+    if (!isRef) {
+      setResolvedUrl(dataUrl);
+      setMissing(false);
+      return;
+    }
+    let active = true;
+    setResolvedUrl(null);
+    setMissing(false);
+    const id = dataUrl.slice(IDB_IMAGE_PREFIX.length);
+    void getImage(id).then((val) => {
+      if (!active) return;
+      if (val) {
+        setResolvedUrl(val);
+      } else {
+        setMissing(true);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [dataUrl, isRef]);
+
+  if (missing) {
+    return (
+      <div
+        className="inline-flex max-w-[260px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs"
+        style={{
+          backgroundColor: 'var(--bg-elevated)',
+          borderColor: 'var(--border-subtle)',
+          color: 'var(--text-muted)',
+        }}
+        title="本地图片缓存已失效"
+      >
+        <span className="truncate">图片缓存已失效 · {name}</span>
+      </div>
+    );
+  }
+
+  if (!resolvedUrl) {
+    return (
+      <div
+        className="h-24 w-28 animate-pulse rounded-xl border"
+        style={{
+          backgroundColor: 'var(--bg-elevated)',
+          borderColor: 'var(--border-subtle)',
+        }}
+      />
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={() => onPreview(resolvedUrl)}
+      className="cursor-zoom-in overflow-hidden rounded-xl border transition hover:opacity-90"
+      style={{ borderColor: 'var(--border-strong)' }}
+    >
+      <img
+        src={resolvedUrl}
+        alt={name}
+        className="max-h-40 max-w-52 object-cover"
+      />
+    </button>
+  );
 }
 
 export const MessageItem = memo(function MessageItem({
@@ -107,8 +189,14 @@ export const MessageItem = memo(function MessageItem({
       setTranslationOpen(true);
       return;
     }
-    const cleanText = message.content?.trim() || '';
-    if (!cleanText || cleanText.startsWith('__NORILESS_MEDIA_STATUS__:')) return;
+    const rawText = message.content?.trim() || '';
+    if (!rawText || rawText.startsWith('__NORILESS_MEDIA_STATUS__:')) return;
+    // Strip Markdown image/video links so raw media URLs are never sent for translation
+    const cleanText = rawText
+      .replace(/!\[[^\]]*\]\([^)]+\)/g, '')
+      .replace(/\[[^\]]*\]\(https?:\/\/[^)]+\.(?:mp4|webm|mov)(?:\?[^)]*)?\)/gi, '')
+      .trim();
+    if (!cleanText) return;
 
     translateAbortRef.current?.abort();
     const controller = new AbortController();
@@ -299,6 +387,22 @@ export const MessageItem = memo(function MessageItem({
     }
   };
 
+  const handleDelete = () => {
+    const isUser = message.role === 'user';
+    void (async () => {
+      const ok = await confirmDialog({
+        title: isUser ? '删除消息' : '删除回复',
+        message: isUser
+          ? '确定删除你发送的这条消息吗？删除后无法恢复。'
+          : '确定删除 AI 的这条回复吗？删除后无法恢复。',
+        confirmText: t.delete,
+        cancelText: t.cancel,
+        danger: true,
+      });
+      if (ok) onDelete(conversationId, message.id);
+    })();
+  };
+
   const handleSaveEdit = () => {
     if (draft.trim()) {
       onEditAndResend(conversationId, message.id, draft);
@@ -367,19 +471,12 @@ export const MessageItem = memo(function MessageItem({
                   </span>
                 </div>
               ) : (
-                <button
+                <UserImageAttachment
                   key={att.id}
-                  type="button"
-                  onClick={() => setPreviewImg(att.dataUrl)}
-                  className="cursor-zoom-in overflow-hidden rounded-xl border transition hover:opacity-90"
-                  style={{ borderColor: 'var(--border-strong)' }}
-                >
-                  <img
-                    src={att.dataUrl}
-                    alt={att.name}
-                    className="max-h-40 max-w-52 object-cover"
-                  />
-                </button>
+                  dataUrl={att.dataUrl}
+                  name={att.name}
+                  onPreview={setPreviewImg}
+                />
               ),
             )}
           </div>
@@ -521,7 +618,7 @@ export const MessageItem = memo(function MessageItem({
               <Tooltip label={t.delete} position="bottom">
                 <button
                   type="button"
-                  onClick={() => onDelete(conversationId, message.id)}
+                  onClick={handleDelete}
                   className="cursor-pointer rounded-md p-1.5 transition hover:bg-red-500/10 hover:text-red-500"
                   style={{ color: 'var(--text-muted)' }}
                   aria-label={t.delete}
@@ -965,7 +1062,7 @@ export const MessageItem = memo(function MessageItem({
                 </button>
               </Tooltip>
             )}
-            {hasVisibleContent && (
+            {hasVisibleContent && !isMediaOnlyReply && (
               <Tooltip label={translationOpen ? '收起译文' : '翻译'} position="bottom">
                 <button
                   type="button"
@@ -1066,7 +1163,7 @@ export const MessageItem = memo(function MessageItem({
             <Tooltip label={t.delete} position="bottom">
               <button
                 type="button"
-                onClick={() => onDelete(conversationId, message.id)}
+                onClick={handleDelete}
                 className="inline-flex cursor-pointer items-center justify-center rounded-lg p-1.5 transition hover:bg-red-500/10 hover:text-red-500"
                 style={{ color: 'var(--text-muted)' }}
                 aria-label={t.delete}

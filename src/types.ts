@@ -192,6 +192,14 @@ export interface ChatMessage {
   error?: string;
 }
 
+export interface ConversationOverrides {
+  systemPrompt?: string;
+  temperature?: number;
+  topP?: number;
+  maxTokens?: number;
+  maxContextMessages?: number;
+}
+
 export interface Conversation {
   id: string;
   title: string;
@@ -200,8 +208,43 @@ export interface Conversation {
   model: string;
   assistantId: string;
   pinned?: boolean;
+  overrides?: ConversationOverrides;
   createdAt: number;
   updatedAt: number;
+}
+
+export type MemoryScope = 'global' | 'assistant';
+
+export interface MemoryItem {
+  id: string;
+  content: string;
+  scope: MemoryScope;
+  assistantId?: string;
+  enabled: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface MemorySettings {
+  globalEnabled: boolean;
+  assistantEnabled: boolean;
+}
+
+export interface RequestLogEntry {
+  id: string;
+  timestamp: number;
+  kind: 'model' | 'search';
+  status: 'success' | 'error';
+  providerId?: string;
+  providerName?: string;
+  model?: string;
+  engine?: string;
+  durationMs: number;
+  promptTokens?: number;
+  completionTokens?: number;
+  cachedTokens?: number;
+  totalTokens?: number;
+  errorSummary?: string;
 }
 
 export interface ShortcutBindingMap {
@@ -240,6 +283,7 @@ export interface AppSettings {
   proxyUrl: string;
   proxyBypass: string;
   webSearch?: WebSearchSettings;
+  memory?: MemorySettings;
   privacy: PrivacySettings;
   autoTitle: boolean;
   maxContextMessages: number; // 0 means unlimited
@@ -259,6 +303,7 @@ export interface ExportBackup {
   conversations: Conversation[];
   providers: ProviderConfig[];
   assistants: AssistantPreset[];
+  memories?: MemoryItem[];
   settings: AppSettings;
 }
 

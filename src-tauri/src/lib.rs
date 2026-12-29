@@ -1260,9 +1260,99 @@ try {
 #[allow(dead_code)]
 fn _keep_webview_window_import(_w: &WebviewWindow) {}
 
+const MAX_PREVIEW_BYTES: usize = 2 * 1024 * 1024;
+const MAX_PREVIEW_ENTRIES: usize = 24;
+const STRICT_PREVIEW_CSP_HEADER: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none';";
+const HTTPS_PREVIEW_CSP_HEADER: &str = "default-src 'none'; script-src 'unsafe-inline' https:; style-src 'unsafe-inline' https:; img-src data: blob: https:; font-src data: https:; media-src data: blob: https:; connect-src https:; form-action 'none';";
+
+struct PreviewEntry {
+    html: String,
+    csp: &'static str,
+}
+
+#[derive(Default)]
+struct PreviewRegistry {
+    map: std::sync::Mutex<HashMap<String, PreviewEntry>>,
+    order: std::sync::Mutex<std::collections::VecDeque<String>>,
+    seq: std::sync::atomic::AtomicU64,
+}
+
+#[tauri::command]
+fn preview_store_html(
+    state: State<'_, PreviewRegistry>,
+    html: String,
+    allow_network: bool,
+) -> Result<String, String> {
+    if html.len() > MAX_PREVIEW_BYTES {
+        return Err("预览内容超过 2MB 安全限制".to_string());
+    }
+    let seq = state.seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let id = format!("p-{}-{}.html", nanos, seq);
+    let csp = if allow_network {
+        HTTPS_PREVIEW_CSP_HEADER
+    } else {
+        STRICT_PREVIEW_CSP_HEADER
+    };
+
+    if let (Ok(mut map), Ok(mut order)) = (state.map.lock(), state.order.lock()) {
+        map.insert(id.clone(), PreviewEntry { html, csp });
+        order.push_back(id.clone());
+        while order.len() > MAX_PREVIEW_ENTRIES {
+            if let Some(old_id) = order.pop_front() {
+                map.remove(&old_id);
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        Ok(format!("http://noriless-preview.localhost/{}", id))
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(format!("noriless-preview://localhost/{}", id))
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(PreviewRegistry::default())
+        .register_uri_scheme_protocol("noriless-preview", |ctx, request| {
+            let raw_path = request.uri().path().trim_start_matches('/');
+            let id = raw_path.split('?').next().unwrap_or("");
+            let registry = ctx.app_handle().state::<PreviewRegistry>();
+            let found = registry
+                .map
+                .lock()
+                .ok()
+                .and_then(|map| map.get(id).map(|e| (e.html.clone(), e.csp)));
+
+            match found {
+                Some((html, csp)) => tauri::http::Response::builder()
+                    .status(200)
+                    .header("Content-Type", "text/html; charset=utf-8")
+                    .header("Content-Security-Policy", csp)
+                    .header("X-Content-Type-Options", "nosniff")
+                    .header("Cache-Control", "no-store")
+                    .body(html.into_bytes())
+                    .unwrap_or_else(|_| {
+                        tauri::http::Response::builder()
+                            .status(500)
+                            .body(b"Preview error".to_vec())
+                            .unwrap()
+                    }),
+                None => tauri::http::Response::builder()
+                    .status(404)
+                    .header("Content-Type", "text/plain; charset=utf-8")
+                    .body(b"Preview expired".to_vec())
+                    .unwrap(),
+            }
+        })
         .manage(StreamRegistry::default())
         .setup(|app| {
             // Apply Windows frameless DWM fix BEFORE showing main window (eliminates startup
@@ -1336,6 +1426,7 @@ pub fn run() {
             proxy_stream_start,
             proxy_stream_abort,
             open_external_url,
+            preview_store_html,
             set_window_theme,
             tray_hide_menu,
             tray_show_main,

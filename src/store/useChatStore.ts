@@ -5,12 +5,17 @@ import type {
   AssistantPreset,
   ChatMessage,
   Conversation,
+  ConversationOverrides,
   ExportBackup,
+  MemoryItem,
+  MemoryScope,
   MessageAttachment,
   ModelOption,
   ProviderConfig,
   RedactionLogEntry,
+  RequestLogEntry,
 } from '../types';
+import { DEFAULT_MEMORY_SETTINGS, formatMemoriesForPrompt } from '../lib/memory';
 import {
   DEFAULT_ASSISTANTS,
   DEFAULT_PROVIDERS,
@@ -594,6 +599,7 @@ async function hydrateDecryptedApiKeys(): Promise<void> {
 export type SettingsTab =
   | 'providers'
   | 'assistants'
+  | 'memory'
   | 'appearance'
   | 'proxy'
   | 'privacy'
@@ -601,6 +607,16 @@ export type SettingsTab =
   | 'shortcuts'
   | 'general'
   | 'about';
+
+function sanitizeErrorSummary(msg: string): string {
+  return msg
+    .replace(/\b(?:sk|pk|rk|key|sess|api)[-_][a-zA-Z0-9_-]{8,}\b/gi, '[REDACTED]')
+    .replace(/Bearer\s+[a-zA-Z0-9._-]+/gi, 'Bearer [REDACTED]')
+    .replace(/([?&](?:key|api_key|token|access_token)=)[^&\s]+/gi, '$1[REDACTED]')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 160);
+}
 
 function makeTitleFromText(text: string): string {
   const cleaned = text.replace(/\s+/g, ' ').trim();
@@ -618,6 +634,8 @@ interface ChatState {
   streamingThinkingIds: Record<string, boolean>;
   activeView: 'chat' | 'redaction';
   redactionLogs: RedactionLogEntry[];
+  requestLogs: RequestLogEntry[];
+  memories: MemoryItem[];
   settingsOpen: boolean;
   settingsTab: SettingsTab;
   drafts: Record<string, string>;
@@ -627,6 +645,7 @@ interface ChatState {
   // UI actions
   setActiveView: (view: 'chat' | 'redaction') => void;
   clearRedactionLogs: () => void;
+  clearRequestLogs: () => void;
   clearStorageError: () => void;
   setDraft: (conversationKey: string, text: string) => void;
   setSettingsOpen: (open: boolean, tab?: SettingsTab) => void;
@@ -650,11 +669,18 @@ interface ChatState {
   updateAssistant: (id: string, patch: Partial<AssistantPreset>) => void;
   deleteAssistant: (id: string) => void;
 
+  // Memory CRUD
+  addMemory: (content: string, scope: MemoryScope, assistantId?: string) => string;
+  updateMemory: (id: string, patch: Partial<Pick<MemoryItem, 'content' | 'scope' | 'assistantId' | 'enabled'>>) => void;
+  deleteMemory: (id: string) => void;
+  clearMemories: (scope?: MemoryScope) => void;
+
   // Conversation CRUD
   createConversation: () => string;
   setActiveConversation: (id: string | null) => void;
   renameConversation: (id: string, title: string) => void;
   togglePinConversation: (id: string) => void;
+  updateConversationOverrides: (id: string, overrides: ConversationOverrides | undefined) => void;
   deleteConversation: (id: string) => void;
   clearConversationMessages: (id: string) => void;
 
@@ -811,7 +837,18 @@ export const useChatStore = create<ChatState>()(
           };
 
           // Optional privacy-safe Web Search (skip automatically for image/video generation models)
-          let extraSystemPrompt: string | undefined;
+          const extraPromptParts: string[] = [];
+          const currentConv = get().conversations.find((c) => c.id === conversationId);
+          const convOverrides = currentConv?.overrides;
+
+          // Inject enabled long-term memories (global + current assistant)
+          const memoryBlock = formatMemoriesForPrompt(
+            get().memories,
+            settings.memory,
+            assistant?.id ?? currentConv?.assistantId ?? settings.activeAssistantId,
+          );
+          if (memoryBlock) extraPromptParts.push(memoryBlock);
+
           const webSearchCfg = settings.webSearch ?? DEFAULT_SETTINGS.webSearch;
           const isMediaModel = provider.protocol === 'openai' && detectMediaModelKind(model) !== null;
           if (webSearchCfg?.enabled && !isMediaModel && lastUserMsg?.content?.trim()) {
@@ -823,17 +860,57 @@ export const useChatStore = create<ChatState>()(
               controller.signal,
             );
             patchAssistantMsg({ webSearch: searchMeta });
+            const searchLog: RequestLogEntry = {
+              id: createId(),
+              timestamp: Date.now(),
+              kind: 'search',
+              status: searchMeta.error ? 'error' : 'success',
+              engine: searchMeta.engine,
+              durationMs: Math.max(0, Math.round(searchMeta.durationMs || 0)),
+              errorSummary: searchMeta.error ? sanitizeErrorSummary(searchMeta.error) : undefined,
+            };
+            set((state) => ({
+              requestLogs: [searchLog, ...state.requestLogs].slice(0, 500),
+            }));
             if (searchMeta.results.length > 0) {
-              extraSystemPrompt = formatSearchContextForPrompt(searchMeta);
+              extraPromptParts.push(formatSearchContextForPrompt(searchMeta));
             }
           }
+
+          const effectiveAssistant: AssistantPreset | undefined = convOverrides
+            ? {
+                ...(assistant ?? {
+                  id: 'override',
+                  name: 'Custom',
+                  description: '',
+                  systemPrompt: '',
+                  temperature: 0.7,
+                }),
+                ...(convOverrides.systemPrompt !== undefined && convOverrides.systemPrompt.trim() !== ''
+                  ? { systemPrompt: convOverrides.systemPrompt }
+                  : {}),
+                ...(convOverrides.temperature !== undefined
+                  ? { temperature: convOverrides.temperature }
+                  : {}),
+                ...(convOverrides.topP !== undefined ? { topP: convOverrides.topP } : {}),
+                ...(convOverrides.maxTokens !== undefined
+                  ? { maxTokens: convOverrides.maxTokens }
+                  : {}),
+              }
+            : assistant;
+          const effectiveMaxContext =
+            convOverrides?.maxContextMessages !== undefined
+              ? convOverrides.maxContextMessages
+              : settings.maxContextMessages;
+          const extraSystemPrompt =
+            extraPromptParts.length > 0 ? extraPromptParts.join('\n\n') : undefined;
 
           const result = await streamChatCompletion(
             provider,
             model,
-            assistant,
+            effectiveAssistant,
             historyBeforeAssistant,
-            settings.maxContextMessages,
+            effectiveMaxContext,
             {
               ...requestOpts,
               extraSystemPrompt,
@@ -907,14 +984,34 @@ export const useChatStore = create<ChatState>()(
             thinkingDurationMs ??
             (thinkingStartAt !== null ? Date.now() - thinkingStartAt : undefined);
 
+          const durationMs = Date.now() - startedAt;
           patchAssistantMsg({
             content: result.content,
             reasoning: result.reasoning || undefined,
             redactedCount: result.aiReplyRedactedCount > 0 ? result.aiReplyRedactedCount : undefined,
-            durationMs: Date.now() - startedAt,
+            durationMs,
             reasoningDurationMs: finalThinkingMs,
             usage: result.usage,
           });
+
+          const successLog: RequestLogEntry = {
+            id: createId(),
+            timestamp: Date.now(),
+            kind: 'model',
+            status: 'success',
+            providerId: provider.id,
+            providerName: provider.name,
+            model,
+            durationMs,
+            promptTokens: result.usage?.promptTokens,
+            completionTokens: result.usage?.completionTokens,
+            cachedTokens: result.usage?.cachedTokens,
+            totalTokens: result.usage?.totalTokens ??
+              ((result.usage?.promptTokens ?? 0) + (result.usage?.completionTokens ?? 0) || undefined),
+          };
+          set((state) => ({
+            requestLogs: [successLog, ...state.requestLogs].slice(0, 500),
+          }));
 
           // Play gentle completion chime only when reply finishes naturally (not aborted/errored)
           const latestSettings = get().settings;
@@ -940,10 +1037,25 @@ export const useChatStore = create<ChatState>()(
             });
           } else {
             const msg = err instanceof Error ? err.message : String(err);
+            const durationMs = Date.now() - startedAt;
             patchAssistantMsg({
               error: msg,
-              durationMs: Date.now() - startedAt,
+              durationMs,
             });
+            const errorLog: RequestLogEntry = {
+              id: createId(),
+              timestamp: Date.now(),
+              kind: 'model',
+              status: 'error',
+              providerId: provider.id,
+              providerName: provider.name,
+              model,
+              durationMs,
+              errorSummary: sanitizeErrorSummary(msg),
+            };
+            set((state) => ({
+              requestLogs: [errorLog, ...state.requestLogs].slice(0, 500),
+            }));
           }
         } finally {
           clearFlushTimer();
@@ -973,6 +1085,8 @@ export const useChatStore = create<ChatState>()(
         streamingThinkingIds: {},
         activeView: 'chat',
         redactionLogs: [],
+        requestLogs: [],
+        memories: [],
         settingsOpen: false,
         settingsTab: 'providers',
         drafts: {},
@@ -982,6 +1096,8 @@ export const useChatStore = create<ChatState>()(
         setActiveView: (view) => set({ activeView: view }),
 
         clearRedactionLogs: () => set({ redactionLogs: [] }),
+
+        clearRequestLogs: () => set({ requestLogs: [] }),
 
         clearStorageError: () => set({ storageError: null }),
 
@@ -1508,6 +1624,7 @@ export const useChatStore = create<ChatState>()(
             conversations,
             providers,
             assistants,
+            memories: get().memories,
             settings,
           };
         },
@@ -1529,6 +1646,7 @@ export const useChatStore = create<ChatState>()(
             activeConversationId: backup.conversations[0]?.id ?? null,
             providers: mergedProviders,
             assistants: backup.assistants.length > 0 ? backup.assistants : DEFAULT_ASSISTANTS,
+            memories: Array.isArray(backup.memories) ? backup.memories : get().memories,
             settings: {
               ...DEFAULT_SETTINGS,
               ...backup.settings,
@@ -1541,6 +1659,67 @@ export const useChatStore = create<ChatState>()(
             streamingThinkingIds: {},
           });
         },
+
+        addMemory: (content, scope, assistantId) => {
+          const id = createId();
+          const trimmed = content.trim();
+          if (!trimmed) return id;
+          const now = Date.now();
+          const item: MemoryItem = {
+            id,
+            content: trimmed,
+            scope,
+            assistantId: scope === 'assistant' ? assistantId : undefined,
+            enabled: true,
+            createdAt: now,
+            updatedAt: now,
+          };
+          set((state) => ({ memories: [item, ...state.memories] }));
+          return id;
+        },
+
+        updateMemory: (id, patch) =>
+          set((state) => ({
+            memories: state.memories.map((m) => {
+              if (m.id !== id) return m;
+              const nextScope = patch.scope ?? m.scope;
+              return {
+                ...m,
+                ...patch,
+                content: patch.content !== undefined ? patch.content.trim() : m.content,
+                assistantId:
+                  nextScope === 'assistant' ? (patch.assistantId ?? m.assistantId) : undefined,
+                updatedAt: Date.now(),
+              };
+            }),
+          })),
+
+        deleteMemory: (id) =>
+          set((state) => ({
+            memories: state.memories.filter((m) => m.id !== id),
+          })),
+
+        clearMemories: (scope) =>
+          set((state) => ({
+            memories: scope ? state.memories.filter((m) => m.scope !== scope) : [],
+          })),
+
+        updateConversationOverrides: (id, overrides) =>
+          set((state) => ({
+            conversations: state.conversations.map((c) => {
+              if (c.id !== id) return c;
+              const cleaned = overrides
+                ? Object.fromEntries(
+                    Object.entries(overrides).filter(([, v]) => v !== undefined && v !== ''),
+                  )
+                : undefined;
+              return {
+                ...c,
+                overrides: cleaned && Object.keys(cleaned).length > 0 ? cleaned : undefined,
+                updatedAt: Date.now(),
+              };
+            }),
+          })),
 
         clearAllConversations: () => {
           for (const ctrl of activeControllers.values()) ctrl.abort();
@@ -1625,6 +1804,10 @@ export const useChatStore = create<ChatState>()(
           ? persisted.assistants
           : currentState.assistants;
         const validLogs = Array.isArray(persisted.redactionLogs) ? persisted.redactionLogs : [];
+        const validRequestLogs = Array.isArray(persisted.requestLogs)
+          ? persisted.requestLogs.slice(0, 500)
+          : [];
+        const validMemories = Array.isArray(persisted.memories) ? persisted.memories : [];
 
         return {
           ...currentState,
@@ -1633,6 +1816,8 @@ export const useChatStore = create<ChatState>()(
           providers: mergedProviders,
           assistants: validAssistants,
           redactionLogs: validLogs,
+          requestLogs: validRequestLogs,
+          memories: validMemories,
           drafts:
             persisted.drafts && typeof persisted.drafts === 'object' ? persisted.drafts : {},
           settings: {
@@ -1671,6 +1856,10 @@ export const useChatStore = create<ChatState>()(
               ...DEFAULT_SETTINGS.privacy,
               ...((persisted.settings && persisted.settings.privacy) || {}),
             },
+            memory: {
+              ...DEFAULT_MEMORY_SETTINGS,
+              ...((persisted.settings && persisted.settings.memory) || {}),
+            },
             shortcuts: mergeShortcutSettings(persisted.settings?.shortcuts),
           },
         };
@@ -1684,6 +1873,8 @@ export const useChatStore = create<ChatState>()(
         providers: state.providers,
         assistants: state.assistants,
         redactionLogs: state.redactionLogs,
+        requestLogs: state.requestLogs,
+        memories: state.memories,
         drafts: state.drafts,
         settings: state.settings,
       }),

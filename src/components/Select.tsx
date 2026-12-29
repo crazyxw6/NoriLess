@@ -67,7 +67,7 @@ export function Select<T extends string = string>({
         aria-expanded={open}
         aria-label={ariaLabel}
         onClick={() => setOpen((v) => !v)}
-        className={`flex w-full cursor-pointer items-center justify-between gap-2 text-left transition outline-none ${
+        className={`flex w-full cursor-pointer items-center justify-between gap-2 text-left transition-[border-color,box-shadow] duration-150 outline-none ${
           isSmall
             ? 'rounded-lg px-2 py-1 text-xs'
             : 'rounded-xl border px-3 py-2 text-xs'

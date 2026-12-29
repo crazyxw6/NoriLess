@@ -4,6 +4,7 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
+  color-scheme: light;
   --bg-app: #ffffff;
   --bg-sidebar: #f6f6f7;
   --bg-surface: #ffffff;
@@ -27,6 +28,7 @@
 }
 
 .dark {
+  color-scheme: dark;
   --bg-app: #141416;
   --bg-sidebar: #101012;
   --bg-surface: #1b1b1f;

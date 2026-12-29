@@ -11,6 +11,7 @@ import type {
   TokenUsage,
 } from '../types';
 import { splitThinkTags } from './thinkParser';
+import { getImage, IDB_IMAGE_PREFIX, isIdbImageRef } from './imageStore';
 import {
   detectMediaModelKind,
   generateImageViaOpenAI,
@@ -587,8 +588,59 @@ function composeTextWithAttachments(msg: ChatMessage): string {
   return `${msg.content}${blocks.join('')}`.trim();
 }
 
+function isSendableImageUrl(url: string): boolean {
+  return /^data:image\/(?:png|jpe?g|gif|webp);base64,/i.test(url) || /^https?:\/\//i.test(url);
+}
+
 function getImageAttachments(msg: ChatMessage) {
-  return (msg.attachments || []).filter((a) => a.kind !== 'text' && a.kind !== 'archive' && a.dataUrl);
+  return (msg.attachments || []).filter(
+    (a) =>
+      a.kind !== 'text' &&
+      a.kind !== 'archive' &&
+      Boolean(a.dataUrl) &&
+      (isSendableImageUrl(a.dataUrl) || isIdbImageRef(a.dataUrl)),
+  );
+}
+
+async function resolveIdbImageAttachments(messages: ChatMessage[]): Promise<ChatMessage[]> {
+  let lastUserIdx = -1;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (messages[i].role === 'user') {
+      lastUserIdx = i;
+      break;
+    }
+  }
+  let lastUserMissing = false;
+  const resolved = await Promise.all(
+    messages.map(async (msg, idx) => {
+      if (!msg.attachments?.length) return msg;
+      const nextAtts = [];
+      let changed = false;
+      for (const att of msg.attachments) {
+        if (isIdbImageRef(att.dataUrl)) {
+          changed = true;
+          const id = att.dataUrl.slice(IDB_IMAGE_PREFIX.length);
+          const real = await getImage(id);
+          if (real && isSendableImageUrl(real)) {
+            nextAtts.push({ ...att, dataUrl: real });
+          } else if (idx === lastUserIdx) {
+            lastUserMissing = true;
+          }
+        } else if (isSendableImageUrl(att.dataUrl)) {
+          nextAtts.push(att);
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? { ...msg, attachments: nextAtts } : msg;
+    }),
+  );
+
+  // If the latest user message had an unresolved local image ref, abort cleanly instead of sending incomplete context
+  if (lastUserMissing) {
+    throw new Error('本地图片附件缓存已失效，请重新上传图片后再试。');
+  }
+  return resolved;
 }
 
 function enforceImageBudget(messages: ChatMessage[]): ChatMessage[] {
@@ -684,16 +736,19 @@ export async function streamChatCompletion(
     };
   });
 
-  const messages = enforceImageBudget(maskedMessages);
+  // Resolve idb:// refs before enforcing byte budget so real image sizes are measured accurately
+  const messages = enforceImageBudget(await resolveIdbImageAttachments(maskedMessages));
+  const hasOutboundImages = messages.some(
+    (m) => m.role === 'user' && Boolean(m.attachments && m.attachments.length > 0),
+  );
 
   const rawSystemPrompt = assistant?.systemPrompt?.trim() || '';
+  const rawExtraPrompt = options.extraSystemPrompt?.trim() || '';
+  const combinedRawSystem = [rawSystemPrompt, rawExtraPrompt].filter(Boolean).join('\n\n');
   const prevSysHits = privacyCtx.totalOccurrences;
-  const maskedSysPrompt = privacy?.enabled
-    ? redactText(rawSystemPrompt, privacy, privacyCtx, 'system')
-    : rawSystemPrompt;
-  const systemPrompt = options.extraSystemPrompt?.trim()
-    ? [maskedSysPrompt, options.extraSystemPrompt.trim()].filter(Boolean).join('\n\n')
-    : maskedSysPrompt;
+  const systemPrompt = privacy?.enabled
+    ? redactText(combinedRawSystem, privacy, privacyCtx, 'system')
+    : combinedRawSystem;
   if (privacyCtx.totalOccurrences > prevSysHits) {
     segments.unshift({
       location: 'system',
@@ -785,26 +840,40 @@ export async function streamChatCompletion(
   const mediaKind = provider.protocol === 'openai' ? detectMediaModelKind(model) : null;
   const lastUserPrompt = [...messages].reverse().find((m) => m.role === 'user')?.content?.trim() || '';
 
-  if (mediaKind && lastUserPrompt) {
-    const onStatus = (statusText: string) => {
-      wrappedCallbacks.onDelta({
-        content: `__NORILESS_MEDIA_STATUS__:${statusText}`,
-        reasoning: '',
-        isThinking: false,
-      });
-    };
-    const mediaMd =
-      mediaKind === 'video'
-        ? await generateVideoViaOpenAI(provider, model, lastUserPrompt, options, callbacks.signal, onStatus)
-        : await generateImageViaOpenAI(provider, model, lastUserPrompt, options, callbacks.signal, onStatus);
-    wrappedCallbacks.onDelta({ content: mediaMd, reasoning: '', isThinking: false });
-    result = { content: mediaMd, reasoning: '' };
-  } else if (provider.protocol === 'anthropic') {
-    result = await streamAnthropic(provider, model, systemPrompt, temperature, topP, maxTokens, messages, options, wrappedCallbacks);
-  } else if (provider.protocol === 'gemini') {
-    result = await streamGemini(provider, model, systemPrompt, temperature, topP, maxTokens, messages, options, wrappedCallbacks);
-  } else {
-    result = await streamOpenAI(provider, model, systemPrompt, temperature, topP, maxTokens, messages, options, wrappedCallbacks);
+  try {
+    if (mediaKind && lastUserPrompt) {
+      const onStatus = (statusText: string) => {
+        wrappedCallbacks.onDelta({
+          content: `__NORILESS_MEDIA_STATUS__:${statusText}`,
+          reasoning: '',
+          isThinking: false,
+        });
+      };
+      const mediaMd =
+        mediaKind === 'video'
+          ? await generateVideoViaOpenAI(provider, model, lastUserPrompt, options, callbacks.signal, onStatus)
+          : await generateImageViaOpenAI(provider, model, lastUserPrompt, options, callbacks.signal, onStatus);
+      wrappedCallbacks.onDelta({ content: mediaMd, reasoning: '', isThinking: false });
+      result = { content: mediaMd, reasoning: '' };
+    } else if (provider.protocol === 'anthropic') {
+      result = await streamAnthropic(provider, model, systemPrompt, temperature, topP, maxTokens, messages, options, wrappedCallbacks);
+    } else if (provider.protocol === 'gemini') {
+      result = await streamGemini(provider, model, systemPrompt, temperature, topP, maxTokens, messages, options, wrappedCallbacks);
+    } else {
+      result = await streamOpenAI(provider, model, systemPrompt, temperature, topP, maxTokens, messages, options, wrappedCallbacks);
+    }
+  } catch (err) {
+    if (
+      hasOutboundImages &&
+      err instanceof Error &&
+      /HTTP 400\b/i.test(err.message) &&
+      !/不支持看图/.test(err.message)
+    ) {
+      throw new Error(
+        `${err.message}\n提示：当前模型「${model}」可能不支持看图，或图片超出输入限制。可切换到支持视觉的模型，或在设置里关闭该模型的「看图」能力。`,
+      );
+    }
+    throw err;
   }
 
   let finalContent = shouldRestore ? restoreText(result.content, privacyCtx) : result.content;
@@ -887,12 +956,16 @@ async function streamOpenAI(
         parts.push({ type: 'text', text: msg.content });
       }
       for (const att of msg.attachments) {
+        if (!isSendableImageUrl(att.dataUrl)) continue;
         parts.push({
           type: 'image_url',
           image_url: { url: att.dataUrl },
         });
       }
-      apiMessages.push({ role: 'user', content: parts });
+      apiMessages.push({
+        role: 'user',
+        content: parts.length === 1 && parts[0].type === 'text' ? msg.content : parts,
+      });
     } else {
       apiMessages.push({ role: msg.role, content: msg.content });
     }

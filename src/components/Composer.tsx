@@ -11,6 +11,7 @@ import {
   AlertTriangle,
   ArrowUp,
   Bot,
+  Brain,
   Check,
   ChevronDown,
   FileArchive,
@@ -40,6 +41,7 @@ import {
   guessContextLimit,
 } from '../lib/contextWindow';
 import { WEB_SEARCH_ENGINES } from '../lib/webSearch';
+import { DEFAULT_MEMORY_SETTINGS, getActiveMemories } from '../lib/memory';
 
 const TEXT_EXTENSIONS =
   /\.(txt|md|markdown|json|csv|tsv|log|js|jsx|ts|tsx|mjs|cjs|py|go|rs|java|c|cpp|h|hpp|cs|rb|php|sh|bat|ps1|sql|html|htm|css|scss|xml|svg|yaml|yml|toml|ini|env|conf|vue|svelte|astro|proto|graphql)$/i;
@@ -203,6 +205,7 @@ export function Composer() {
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [reasoningOpen, setReasoningOpen] = useState(false);
   const [searchMenuOpen, setSearchMenuOpen] = useState(false);
+  const [memoryMenuOpen, setMemoryMenuOpen] = useState(false);
   const [ctxMenuOpen, setCtxMenuOpen] = useState(false);
   const [confirmDisablePrivacy, setConfirmDisablePrivacy] = useState(false);
   const [uploadNotice, setUploadNotice] = useState<string | null>(null);
@@ -218,11 +221,13 @@ export function Composer() {
   const attachMenuRef = useRef<HTMLDivElement>(null);
   const reasoningMenuRef = useRef<HTMLDivElement>(null);
   const searchMenuRef = useRef<HTMLDivElement>(null);
+  const memoryMenuRef = useRef<HTMLDivElement>(null);
   const ctxMenuRef = useRef<HTMLDivElement>(null);
 
   const settings = useChatStore((s) => s.settings);
   const providers = useChatStore((s) => s.providers);
   const assistants = useChatStore((s) => s.assistants);
+  const memories = useChatStore((s) => s.memories);
   const activeConversationId = useChatStore((s) => s.activeConversationId);
   const activeConv = useChatStore((s) =>
     s.conversations.find((c) => c.id === s.activeConversationId),
@@ -313,6 +318,13 @@ export function Composer() {
   };
   const effortShort = isEn ? (REASONING_SHORT_EN[effort] || currentLevel.shortLabel) : currentLevel.shortLabel;
   const activeAssistantId = activeConv?.assistantId ?? settings.activeAssistantId;
+  const memCfg = { ...DEFAULT_MEMORY_SETTINGS, ...(settings.memory ?? {}) };
+  const activeMemoriesList = getActiveMemories(memories, memCfg, activeAssistantId);
+  const activeMemoryCount = activeMemoriesList.length;
+  const memoryAnyEnabled = memCfg.globalEnabled || memCfg.assistantEnabled;
+  const updateMemorySettings = (patch: Partial<typeof memCfg>) => {
+    updateSettings({ memory: { ...memCfg, ...patch } });
+  };
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -322,7 +334,7 @@ export function Composer() {
   }, [text]);
 
   useEffect(() => {
-    if (!attachMenuOpen && !reasoningOpen && !searchMenuOpen && !ctxMenuOpen) return;
+    if (!attachMenuOpen && !reasoningOpen && !searchMenuOpen && !memoryMenuOpen && !ctxMenuOpen) return;
     const onDocClick = (e: MouseEvent) => {
       if (attachMenuRef.current && !attachMenuRef.current.contains(e.target as Node)) {
         setAttachMenuOpen(false);
@@ -333,6 +345,9 @@ export function Composer() {
       if (searchMenuRef.current && !searchMenuRef.current.contains(e.target as Node)) {
         setSearchMenuOpen(false);
       }
+      if (memoryMenuRef.current && !memoryMenuRef.current.contains(e.target as Node)) {
+        setMemoryMenuOpen(false);
+      }
       if (ctxMenuRef.current && !ctxMenuRef.current.contains(e.target as Node)) {
         setCtxMenuOpen(false);
       }
@@ -342,6 +357,7 @@ export function Composer() {
         setAttachMenuOpen(false);
         setReasoningOpen(false);
         setSearchMenuOpen(false);
+        setMemoryMenuOpen(false);
         setCtxMenuOpen(false);
       }
     };
@@ -351,7 +367,7 @@ export function Composer() {
       document.removeEventListener('mousedown', onDocClick);
       document.removeEventListener('keydown', onKey as unknown as EventListener);
     };
-  }, [attachMenuOpen, reasoningOpen, searchMenuOpen, ctxMenuOpen]);
+  }, [attachMenuOpen, reasoningOpen, searchMenuOpen, memoryMenuOpen, ctxMenuOpen]);
 
   const showTempNotice = (msg: string) => {
     setUploadNotice(msg);
@@ -376,7 +392,7 @@ export function Composer() {
         }
         const dataUrl = await readFileAsDataUrl(file);
         const imgId = createId();
-        void putImage(imgId, dataUrl);
+        await putImage(imgId, dataUrl);
         added.push({
           id: imgId,
           name: file.name || 'image.png',
@@ -713,6 +729,9 @@ export function Composer() {
                 onClick={() => {
                   setAttachMenuOpen((v) => !v);
                   setReasoningOpen(false);
+                  setSearchMenuOpen(false);
+                  setMemoryMenuOpen(false);
+                  setCtxMenuOpen(false);
                 }}
                 className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition hover:bg-[var(--bg-hover)]"
                 style={{
@@ -791,6 +810,7 @@ export function Composer() {
                 type="button"
                 onClick={() => {
                   setSearchMenuOpen((v) => !v);
+                  setMemoryMenuOpen(false);
                   setAttachMenuOpen(false);
                   setReasoningOpen(false);
                   setCtxMenuOpen(false);
@@ -825,12 +845,16 @@ export function Composer() {
                       <Globe className="h-3.5 w-3.5" style={{ color: webSearch.enabled ? 'var(--accent)' : 'var(--text-secondary)' }} />
                       <span>联网搜索</span>
                     </span>
-                    <input
-                      type="checkbox"
-                      checked={webSearch.enabled}
-                      onChange={(e) => updateWebSearch({ enabled: e.target.checked })}
-                      className="h-3.5 w-3.5 accent-[var(--accent)]"
-                    />
+                    <span className="relative inline-flex shrink-0 items-center">
+                      <input
+                        type="checkbox"
+                        checked={webSearch.enabled}
+                        onChange={(e) => updateWebSearch({ enabled: e.target.checked })}
+                        className="peer sr-only"
+                      />
+                      <span className="h-4 w-7 rounded-full bg-zinc-400/40 transition-colors duration-200 peer-checked:bg-[var(--accent)]" />
+                      <span className="absolute top-0.5 left-0.5 h-3 w-3 rounded-full bg-white shadow-sm transition-transform duration-200 peer-checked:translate-x-3" />
+                    </span>
                   </label>
 
                   <div className="my-1 border-t" style={{ borderColor: 'var(--border-subtle)' }} />
@@ -873,6 +897,120 @@ export function Composer() {
                     <Settings className="h-3.5 w-3.5 shrink-0" />
                     <span>管理搜索引擎</span>
                   </button>
+                </div>
+              )}
+            </div>
+
+            {/* Memory Quick Toggle Popover */}
+            <div ref={memoryMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setMemoryMenuOpen((v) => !v);
+                  setSearchMenuOpen(false);
+                  setAttachMenuOpen(false);
+                  setReasoningOpen(false);
+                  setCtxMenuOpen(false);
+                }}
+                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-1.5 transition hover:bg-[var(--bg-hover)]"
+                style={{
+                  color: activeMemoryCount > 0 || memoryMenuOpen ? 'var(--accent)' : 'var(--text-muted)',
+                  backgroundColor:
+                    activeMemoryCount > 0 || memoryMenuOpen ? 'var(--accent-soft)' : 'transparent',
+                }}
+                title={
+                  activeMemoryCount > 0
+                    ? `长期记忆已生效（${activeMemoryCount} 条）`
+                    : memoryAnyEnabled
+                      ? '长期记忆（暂无生效条目）'
+                      : '长期记忆已关闭'
+                }
+                aria-label="长期记忆开关"
+              >
+                <Brain className="h-3.5 w-3.5" />
+                {activeMemoryCount > 0 && (
+                  <span className="font-mono text-[10px] font-semibold leading-none">
+                    {activeMemoryCount}
+                  </span>
+                )}
+              </button>
+
+              {memoryMenuOpen && (
+                <div
+                  className="animate-modal-in absolute bottom-full left-0 z-40 mb-2 w-60 max-w-[calc(100vw-2rem)] rounded-2xl border p-2 shadow-xl"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-strong)',
+                  }}
+                >
+                  <div className="flex items-center justify-between px-2.5 py-1.5">
+                    <span className="text-xs font-semibold">长期记忆</span>
+                    <span className="font-mono text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                      {memories.length} 条
+                    </span>
+                  </div>
+
+                  <div className="my-1 border-t" style={{ borderColor: 'var(--border-subtle)' }} />
+
+                  <label className="flex cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 hover:bg-[var(--bg-hover)]">
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium">助手专属记忆</div>
+                      <div className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                        仅在当前助手对话中生效
+                      </div>
+                    </div>
+                    <span className="relative inline-flex shrink-0 items-center">
+                      <input
+                        type="checkbox"
+                        checked={memCfg.assistantEnabled}
+                        onChange={(e) => updateMemorySettings({ assistantEnabled: e.target.checked })}
+                        className="peer sr-only"
+                      />
+                      <span className="h-4 w-7 rounded-full bg-zinc-400/40 transition-colors duration-200 peer-checked:bg-[var(--accent)]" />
+                      <span className="absolute top-0.5 left-0.5 h-3 w-3 rounded-full bg-white shadow-sm transition-transform duration-200 peer-checked:translate-x-3" />
+                    </span>
+                  </label>
+
+                  <label className="flex cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 hover:bg-[var(--bg-hover)]">
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium">全局记忆</div>
+                      <div className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                        所有对话共享的长期偏好
+                      </div>
+                    </div>
+                    <span className="relative inline-flex shrink-0 items-center">
+                      <input
+                        type="checkbox"
+                        checked={memCfg.globalEnabled}
+                        onChange={(e) => updateMemorySettings({ globalEnabled: e.target.checked })}
+                        className="peer sr-only"
+                      />
+                      <span className="h-4 w-7 rounded-full bg-zinc-400/40 transition-colors duration-200 peer-checked:bg-[var(--accent)]" />
+                      <span className="absolute top-0.5 left-0.5 h-3 w-3 rounded-full bg-white shadow-sm transition-transform duration-200 peer-checked:translate-x-3" />
+                    </span>
+                  </label>
+
+                  <div className="my-1 border-t" style={{ borderColor: 'var(--border-subtle)' }} />
+
+                  <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
+                    <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      已保存 {memories.length} 条
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMemoryMenuOpen(false);
+                        setSettingsOpen(true, 'memory');
+                      }}
+                      className="cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-medium transition hover:opacity-90"
+                      style={{
+                        backgroundColor: 'var(--accent-soft)',
+                        color: 'var(--accent)',
+                      }}
+                    >
+                      管理记忆
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
@@ -926,6 +1064,7 @@ export function Composer() {
                   setReasoningOpen(false);
                   setAttachMenuOpen(false);
                   setSearchMenuOpen(false);
+                  setMemoryMenuOpen(false);
                 }}
                 className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition hover:bg-[var(--bg-hover)]"
                 title={`上下文窗口占用约 ${ctxPct}%（${formatCompactTokens(totalCtxTokens)} / ${formatCompactTokens(ctxLimit)}）`}
@@ -1041,6 +1180,7 @@ export function Composer() {
                   setAttachMenuOpen(false);
                   setCtxMenuOpen(false);
                   setSearchMenuOpen(false);
+                  setMemoryMenuOpen(false);
                 }}
                 className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-xs transition hover:bg-[var(--bg-hover)]"
                 style={{

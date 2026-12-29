@@ -11,6 +11,7 @@ import {
   PanelLeftOpen,
   Search,
   Settings,
+  SlidersHorizontal,
   X,
 } from 'lucide-react';
 import { useChatStore } from './store/useChatStore';
@@ -19,6 +20,7 @@ import { ModelSelector } from './components/ModelSelector';
 import { MessageItem } from './components/MessageItem';
 import { Composer } from './components/Composer';
 import { SettingsModal } from './components/SettingsModal';
+import { ChatSettingsModal } from './components/ChatSettingsModal';
 import { RedactionLogView } from './components/RedactionLogView';
 import { WindowControls } from './components/WindowControls';
 import { ConfirmDialogHost, confirmDialog } from './components/ConfirmDialog';
@@ -80,6 +82,7 @@ export default function App() {
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [chatSettingsOpen, setChatSettingsOpen] = useState(false);
   const [exportName, setExportName] = useState('');
   const [includeReasoning, setIncludeReasoning] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
@@ -294,6 +297,7 @@ export default function App() {
         b.doubleEscStop &&
         e.key === 'Escape' &&
         !exportOpen &&
+        !chatSettingsOpen &&
         !useChatStore.getState().settingsOpen &&
         isConvStreaming
       ) {
@@ -317,6 +321,7 @@ export default function App() {
     activeView,
     activeConv,
     exportOpen,
+    chatSettingsOpen,
     isConvStreaming,
     stopStreaming,
     showToast,
@@ -474,6 +479,18 @@ export default function App() {
                   title="搜索当前对话 (Ctrl+F)"
                 >
                   <Search className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setChatSettingsOpen(true)}
+                  className="relative cursor-pointer rounded-lg p-1.5 transition hover:bg-[var(--bg-hover)]"
+                  style={{
+                    color: activeConv.overrides ? 'var(--accent)' : 'var(--text-secondary)',
+                    backgroundColor: activeConv.overrides ? 'var(--accent-soft)' : 'transparent',
+                  }}
+                  title="当前对话设置（指令 / 温度 / 上下文）"
+                >
+                  <SlidersHorizontal className="h-4 w-4" />
                 </button>
                 <button
                   type="button"
@@ -754,6 +771,14 @@ export default function App() {
       <SettingsModal />
       <ConfirmDialogHost />
       <ContextMenuHost />
+
+      {/* Per-conversation settings modal */}
+      {chatSettingsOpen && activeConv && (
+        <ChatSettingsModal
+          conversation={activeConv}
+          onClose={() => setChatSettingsOpen(false)}
+        />
+      )}
 
       {/* Export confirmation & save-location dialog */}
       {exportOpen && activeConv && (
