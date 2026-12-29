@@ -581,7 +581,7 @@ function localCorsProxyPlugin(): Plugin {
           attrs: {
             'http-equiv': 'Content-Security-Policy',
             content:
-              "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; media-src 'self' data: blob: https:; connect-src 'self' https: http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'self' data: blob:;",
+              "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; media-src 'self' data: blob: https:; connect-src 'self' https: http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'self' data: blob: http://noriless-preview.localhost noriless-preview:;",
           },
           injectTo: 'head-prepend',
         });
@@ -593,7 +593,7 @@ function localCorsProxyPlugin(): Plugin {
             attrs: {
               'http-equiv': 'Content-Security-Policy',
               content:
-                "object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'self' data: blob:;",
+                "object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'self' data: blob: http://noriless-preview.localhost noriless-preview:;",
             },
             injectTo: 'head-prepend',
           },

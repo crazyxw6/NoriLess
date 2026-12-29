@@ -3384,9 +3384,17 @@ function formatBytesMB(bytes: number): string {
 function AboutTab() {
   const { t } = useI18n();
   const settings = useChatStore((s) => s.settings);
+  const availableUpdate = useChatStore((s) => s.availableUpdate);
+  const setAvailableUpdate = useChatStore((s) => s.setAvailableUpdate);
 
   const [checking, setChecking] = useState(false);
-  const [result, setResult] = useState<GithubUpdateResult | null>(null);
+  const [result, setResult] = useState<GithubUpdateResult | null>(availableUpdate);
+
+  useEffect(() => {
+    if (availableUpdate?.status === 'update-available' && !result) {
+      setResult(availableUpdate);
+    }
+  }, [availableUpdate, result]);
   const [installMode, setInstallMode] = useState<'nsis' | 'portable' | null>(null);
   const [updating, setUpdating] = useState(false);
   const [updateError, setUpdateError] = useState<string | null>(null);
@@ -3458,6 +3466,11 @@ function AboutTab() {
     });
     setChecking(false);
     setResult(res);
+    if (res.status === 'update-available') {
+      setAvailableUpdate(res);
+    } else if (res.status === 'up-to-date') {
+      setAvailableUpdate(null);
+    }
   };
 
   const targetAsset =

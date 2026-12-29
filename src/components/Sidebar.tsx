@@ -53,6 +53,8 @@ export function Sidebar({
   const redactionLogs = useChatStore((s) => s.redactionLogs);
   const updateSettings = useChatStore((s) => s.updateSettings);
   const streamingIds = useChatStore((s) => s.streamingConversationIds);
+  const availableUpdate = useChatStore((s) => s.availableUpdate);
+  const hasUpdate = availableUpdate?.status === 'update-available';
 
   const totalRedactedHits = useMemo(
     () => redactionLogs.reduce((sum, l) => sum + l.totalHits, 0),
@@ -367,12 +369,41 @@ export function Sidebar({
           <div className="flex items-center gap-1">
             <button
               type="button"
-              onClick={() => setSettingsOpen(true, 'providers')}
-              className="flex flex-1 cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium transition hover:bg-[var(--bg-hover)]"
+              onClick={() => setSettingsOpen(true, hasUpdate ? 'about' : 'providers')}
+              className="flex flex-1 cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs font-medium transition hover:bg-[var(--bg-hover)]"
               style={{ color: 'var(--text-secondary)' }}
+              title={
+                hasUpdate
+                  ? `发现新版本 ${availableUpdate?.latestVersion}，点击查看更新`
+                  : t.settingsAndModels
+              }
             >
-              <Settings className="h-4 w-4" />
-              <span>{t.settingsAndModels}</span>
+              <span className="flex min-w-0 items-center gap-2.5">
+                <span className="relative flex shrink-0">
+                  <Settings className="h-4 w-4" />
+                  {hasUpdate && (
+                    <span
+                      className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full"
+                      style={{
+                        backgroundColor: 'var(--accent)',
+                        boxShadow: '0 0 0 2px var(--bg-sidebar)',
+                      }}
+                    />
+                  )}
+                </span>
+                <span className="truncate">{t.settingsAndModels}</span>
+              </span>
+              {hasUpdate && (
+                <span
+                  className="shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium"
+                  style={{
+                    backgroundColor: 'var(--accent-soft)',
+                    color: 'var(--accent)',
+                  }}
+                >
+                  新版本
+                </span>
+              )}
             </button>
             <button
               type="button"

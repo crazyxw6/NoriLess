@@ -23,7 +23,7 @@ import {
   createId,
   getModelDisplayName,
 } from '../lib/defaults';
-import { streamChatCompletion } from '../lib/api';
+import { streamChatCompletion, type GithubUpdateResult } from '../lib/api';
 import { detectMediaModelKind } from '../lib/mediaGen';
 import { mergeShortcutSettings } from '../lib/shortcuts';
 import {
@@ -638,12 +638,16 @@ interface ChatState {
   drafts: Record<string, string>;
   storageError: string | null;
   vaultActive: boolean;
+  availableUpdate: GithubUpdateResult | null;
+  updateDismissedVersion: string | null;
 
   // UI actions
   setActiveView: (view: 'chat' | 'redaction') => void;
   clearRedactionLogs: () => void;
   clearRequestLogs: () => void;
   clearStorageError: () => void;
+  setAvailableUpdate: (info: GithubUpdateResult | null) => void;
+  dismissUpdateToast: () => void;
   setDraft: (conversationKey: string, text: string) => void;
   setSettingsOpen: (open: boolean, tab?: SettingsTab) => void;
   setSettingsTab: (tab: SettingsTab) => void;
@@ -1102,6 +1106,8 @@ export const useChatStore = create<ChatState>()(
         drafts: {},
         storageError: null,
         vaultActive: false,
+        availableUpdate: null,
+        updateDismissedVersion: null,
 
         setActiveView: (view) => set({ activeView: view }),
 
@@ -1110,6 +1116,13 @@ export const useChatStore = create<ChatState>()(
         clearRequestLogs: () => set({ requestLogs: [] }),
 
         clearStorageError: () => set({ storageError: null }),
+
+        setAvailableUpdate: (info) => set({ availableUpdate: info }),
+
+        dismissUpdateToast: () =>
+          set((state) => ({
+            updateDismissedVersion: state.availableUpdate?.latestVersion ?? null,
+          })),
 
         setDraft: (conversationKey, text) =>
           set((state) => {

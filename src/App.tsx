@@ -12,6 +12,7 @@ import {
   Search,
   Settings,
   SlidersHorizontal,
+  Sparkles,
   X,
 } from 'lucide-react';
 import { useChatStore } from './store/useChatStore';
@@ -25,8 +26,8 @@ import { RedactionLogView } from './components/RedactionLogView';
 import { WindowControls } from './components/WindowControls';
 import { ConfirmDialogHost, confirmDialog } from './components/ConfirmDialog';
 import { ContextMenuHost } from './components/ContextMenu';
-import { ACCENT_PALETTES } from './lib/defaults';
-import { isTauriRuntime } from './lib/api';
+import { ACCENT_PALETTES, APP_VERSION, OFFICIAL_GITHUB_REPO } from './lib/defaults';
+import { checkGithubUpdate, isTauriRuntime } from './lib/api';
 import { matchesShortcut, mergeShortcutSettings } from './lib/shortcuts';
 import {
   exportConversationMarkdown,
@@ -163,6 +164,47 @@ export default function App() {
   const clearConversationMessages = useChatStore((s) => s.clearConversationMessages);
   const setActiveView = useChatStore((s) => s.setActiveView);
   const setSettingsOpen = useChatStore((s) => s.setSettingsOpen);
+  const availableUpdate = useChatStore((s) => s.availableUpdate);
+  const updateDismissedVersion = useChatStore((s) => s.updateDismissedVersion);
+  const setAvailableUpdate = useChatStore((s) => s.setAvailableUpdate);
+  const dismissUpdateToast = useChatStore((s) => s.dismissUpdateToast);
+
+  // Silent background update check: 2.5s after launch and every 6 hours while open
+  useEffect(() => {
+    let cancelled = false;
+    const runSilentCheck = async () => {
+      const { settings: cur } = useChatStore.getState();
+      try {
+        const res = await checkGithubUpdate(OFFICIAL_GITHUB_REPO, APP_VERSION, {
+          useLocalProxy: cur.useLocalProxy,
+          proxy: {
+            mode: cur.proxyMode ?? 'system',
+            url: cur.proxyUrl ?? '',
+            bypass: cur.proxyBypass ?? 'localhost,127.0.0.1,::1',
+          },
+        });
+        if (cancelled) return;
+        if (res.status === 'update-available') {
+          setAvailableUpdate(res);
+        } else if (res.status === 'up-to-date') {
+          setAvailableUpdate(null);
+        }
+      } catch {
+        // Stay completely silent on network errors / rate limits
+      }
+    };
+    const initTimer = window.setTimeout(() => {
+      void runSilentCheck();
+    }, 2500);
+    const intervalTimer = window.setInterval(() => {
+      void runSilentCheck();
+    }, 6 * 60 * 60 * 1000);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(initTimer);
+      window.clearInterval(intervalTimer);
+    };
+  }, [setAvailableUpdate]);
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -894,6 +936,51 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* Subtle floating update notice (only shown when a newer release is found) */}
+      {availableUpdate?.status === 'update-available' &&
+        availableUpdate.latestVersion &&
+        updateDismissedVersion !== availableUpdate.latestVersion && (
+          <div
+            className="animate-modal-in fixed top-14 right-5 z-40 flex items-center gap-3 rounded-2xl border px-3.5 py-2.5 text-xs shadow-lg"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-strong)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <span
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl"
+              style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+            </span>
+            <div className="min-w-0">
+              <div className="font-medium">发现新版本 {availableUpdate.latestVersion}</div>
+              <div className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                当前 v{APP_VERSION}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true, 'about')}
+              className="shrink-0 cursor-pointer rounded-lg px-2.5 py-1.5 text-[11px] font-medium text-white transition hover:opacity-90"
+              style={{ backgroundColor: 'var(--accent)' }}
+            >
+              立即更新
+            </button>
+            <button
+              type="button"
+              onClick={dismissUpdateToast}
+              className="shrink-0 cursor-pointer rounded-lg p-1 transition hover:bg-[var(--bg-hover)]"
+              style={{ color: 'var(--text-muted)' }}
+              aria-label="暂不提醒"
+              title="本次暂不提醒"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
 
       {/* Subtle status toast */}
       {toast && (
