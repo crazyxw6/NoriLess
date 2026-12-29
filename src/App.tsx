@@ -432,14 +432,13 @@ export default function App() {
         <>
         {/* Top bar (draggable in frameless desktop mode) */}
         <header
-          data-tauri-drag-region
           className="flex h-14 shrink-0 items-center justify-between gap-3 border-b px-3 sm:px-4"
           style={{
             backgroundColor: 'var(--bg-app)',
             borderColor: 'var(--border-subtle)',
           }}
         >
-          <div data-tauri-drag-region className="flex min-w-0 flex-1 items-center gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
             <button
               type="button"
               onClick={() => {
@@ -449,7 +448,7 @@ export default function App() {
                   setDesktopSidebarOpen((v) => !v);
                 }
               }}
-              className={`cursor-pointer rounded-lg p-1.5 transition hover:bg-[var(--bg-hover)] ${
+              className={`shrink-0 cursor-pointer rounded-lg p-1.5 transition hover:bg-[var(--bg-hover)] ${
                 desktopSidebarOpen ? 'md:hidden' : ''
               }`}
               style={{ color: 'var(--text-secondary)' }}
@@ -460,6 +459,7 @@ export default function App() {
             <h1 data-tauri-drag-region className="truncate text-sm font-medium select-none">
               {activeConv?.title || t.newChat}
             </h1>
+            <div data-tauri-drag-region className="h-14 min-w-2 flex-1" />
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">

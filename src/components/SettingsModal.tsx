@@ -10,6 +10,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  FolderOpen,
   Globe,
   GripVertical,
   Info,
@@ -3168,6 +3169,40 @@ function GeneralTab() {
           >
             <Upload className="h-3.5 w-3.5" />
             <span>{t.importBackup}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              void (async () => {
+                if (!isTauriRuntime()) {
+                  setNotice({
+                    type: 'ok',
+                    text: '浏览器预览模式下数据保存在当前浏览器存储中；请在 Windows 桌面版客户端中使用此按钮打开本地数据目录。',
+                  });
+                  return;
+                }
+                try {
+                  const { invoke } = await import('@tauri-apps/api/core');
+                  const dir = await invoke<string>('open_data_dir');
+                  setNotice({
+                    type: 'ok',
+                    text: `已打开本地数据目录：${dir}`,
+                  });
+                } catch (err) {
+                  setNotice({
+                    type: 'err',
+                    text: `打开数据目录失败：${err instanceof Error ? err.message : String(err)}`,
+                  });
+                }
+              })();
+            }}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-medium transition hover:bg-[var(--bg-hover)]"
+            style={{ borderColor: 'var(--border-strong)' }}
+            title="打开 NoriLess 在本机保存配置与加密密钥的数据目录"
+          >
+            <FolderOpen className="h-3.5 w-3.5" />
+            <span>打开数据目录</span>
           </button>
 
           <button

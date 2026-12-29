@@ -879,7 +879,7 @@ export async function streamChatCompletion(
   let finalContent = shouldRestore ? restoreText(result.content, privacyCtx) : result.content;
   let finalReasoning = shouldRestore ? restoreText(result.reasoning, privacyCtx) : result.reasoning;
 
-  // Scan incoming AI reply & reasoning for sensitive items (magpie-style: both user AND assistant!)
+  // Scan incoming AI reply & reasoning for sensitive items (both user AND assistant)
   let aiReplyRedactedCount = 0;
   if (privacy?.enabled && (privacy.redactAiReplies ?? true)) {
     const prevReplyHits = privacyCtx.totalOccurrences;

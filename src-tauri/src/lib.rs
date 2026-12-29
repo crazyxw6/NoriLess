@@ -1318,6 +1318,42 @@ fn preview_store_html(
     }
 }
 
+#[tauri::command]
+fn open_data_dir(app: AppHandle) -> Result<String, String> {
+    let dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|e| format!("无法获取数据目录: {}", e))?;
+    if !dir.exists() {
+        std::fs::create_dir_all(&dir).map_err(|e| format!("无法创建数据目录: {}", e))?;
+    }
+    let dir_str = dir.to_string_lossy().to_string();
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("无法打开文件夹: {}", e))?;
+        return Ok(dir_str);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("无法打开文件夹: {}", e))?;
+        return Ok(dir_str);
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("无法打开文件夹: {}", e))?;
+        Ok(dir_str)
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -1426,6 +1462,7 @@ pub fn run() {
             proxy_stream_start,
             proxy_stream_abort,
             open_external_url,
+            open_data_dir,
             preview_store_html,
             set_window_theme,
             tray_hide_menu,

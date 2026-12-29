@@ -272,7 +272,7 @@ export function RedactionLogView() {
     return [...map.values()].sort((a, b) => b.totalCount - a.totalCount);
   }, [periodLogs, selectedCategory, query]);
 
-  // Selected detail entry (side-by-side Diff view, just like magpie!)
+  // Selected detail entry (side-by-side Diff view)
   const selectedIndex = selectedEntryId
     ? filteredLogs.findIndex((l) => l.id === selectedEntryId)
     : -1;
@@ -284,29 +284,31 @@ export function RedactionLogView() {
       <div className="flex h-full flex-col overflow-hidden">
         {/* Detail header */}
         <header
-          data-tauri-drag-region
           className="flex h-14 shrink-0 items-center justify-between gap-3 border-b px-4"
           style={{ borderColor: 'var(--border-subtle)' }}
         >
-          <div data-tauri-drag-region className="flex min-w-0 flex-1 items-center gap-2 text-sm">
+          <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">
             <button
               type="button"
               onClick={() => setSelectedEntryId(null)}
-              className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium transition hover:bg-[var(--bg-hover)]"
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium transition hover:bg-[var(--bg-hover)]"
               style={{ color: 'var(--text-secondary)' }}
             >
               <ChevronLeft className="h-4 w-4" />
               <span>{isEn ? 'Redaction Log' : '脱敏记录'}</span>
             </button>
-            <span style={{ color: 'var(--text-muted)' }}>/</span>
-            <span className="truncate font-medium">{formatFullTime(selectedEntry.timestamp, isEn)}</span>
+            <span className="shrink-0" style={{ color: 'var(--text-muted)' }}>/</span>
+            <span data-tauri-drag-region className="truncate font-medium select-none">
+              {formatFullTime(selectedEntry.timestamp, isEn)}
+            </span>
             <span
-              className="hidden items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] sm:inline-flex"
+              className="hidden shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] sm:inline-flex"
               style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-secondary)' }}
             >
               <ModelIcon name={selectedEntry.model} fallbackName={selectedEntry.providerName} size={13} />
               <span>{selectedEntry.providerName} · {selectedEntry.model}</span>
             </span>
+            <div data-tauri-drag-region className="h-14 min-w-2 flex-1" />
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
@@ -373,11 +375,11 @@ export function RedactionLogView() {
                     <span className="opacity-75">{isEn ? `${seg.hitCount} masked` : `${seg.hitCount} 处脱敏`}</span>
                   </div>
                   <div className="grid divide-y md:grid-cols-2 md:divide-x md:divide-y-0" style={{ borderColor: 'var(--border-subtle)' }}>
-                    <div className="p-3.5 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all">
+                    <div className="p-3.5 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words">
                       {highlightMaskedBefore(seg.beforeMasked)}
                     </div>
                     <div
-                      className="p-3.5 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all"
+                      className="p-3.5 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words"
                       style={{ backgroundColor: 'rgba(128, 128, 128, 0.03)' }}
                     >
                       {highlightRedactedAfter(seg.afterRedacted, allTokens)}
@@ -466,22 +468,24 @@ export function RedactionLogView() {
     <div className="flex h-full flex-col overflow-hidden">
       {/* Header */}
       <header
-        data-tauri-drag-region
         className="flex h-14 shrink-0 items-center justify-between gap-3 border-b px-4"
         style={{ borderColor: 'var(--border-subtle)' }}
       >
-        <div data-tauri-drag-region className="flex flex-1 items-center gap-2 text-sm">
+        <div className="flex flex-1 items-center gap-2 text-sm">
           <button
             type="button"
             onClick={() => setActiveView('chat')}
-            className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium transition hover:bg-[var(--bg-hover)]"
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium transition hover:bg-[var(--bg-hover)]"
             style={{ color: 'var(--text-secondary)' }}
           >
             <ChevronLeft className="h-4 w-4" />
             <span>{isEn ? 'Back to chat' : '返回对话'}</span>
           </button>
-          <span style={{ color: 'var(--text-muted)' }}>/</span>
-          <span className="font-semibold">{isEn ? 'Redaction Log' : '脱敏记录'}</span>
+          <span className="shrink-0" style={{ color: 'var(--text-muted)' }}>/</span>
+          <span data-tauri-drag-region className="shrink-0 font-semibold select-none">
+            {isEn ? 'Redaction Log' : '脱敏记录'}
+          </span>
+          <div data-tauri-drag-region className="h-14 min-w-2 flex-1" />
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
@@ -513,7 +517,7 @@ export function RedactionLogView() {
       {/* Scrollable dashboard */}
       <div className="flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-5xl space-y-5 px-4 py-5 sm:px-6">
-          {/* Magpie-inspired Summary Hero Card */}
+          {/* Summary Hero Card */}
           <div
             className="overflow-hidden rounded-2xl border p-5"
             style={{
@@ -523,9 +527,9 @@ export function RedactionLogView() {
           >
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
-                <h2 className="text-sm font-semibold">{isEn ? 'Kept hidden from providers' : '没让厂商看到的'}</h2>
+                <h2 className="text-sm font-semibold">{isEn ? 'Local privacy summary' : '本地脱敏概览'}</h2>
                 <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
-                  {isEn ? 'Masked locally before leaving your device, restored cleanly in replies' : '每个请求离开这台电脑前在本机脱敏，回复里再换回原样'}
+                  {isEn ? 'Sensitive values are masked locally before sending and restored on reply' : '请求发送前在本机替换为占位符，收到回复后本地还原'}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -583,44 +587,168 @@ export function RedactionLogView() {
               </div>
             </div>
 
-            <div className="mt-5 grid gap-6 lg:grid-cols-[260px_1fr]">
-              {/* Big number & stats */}
-              <div>
-                <div className="text-4xl font-semibold tracking-tight tabular-nums">
-                  {summary.totalHits.toLocaleString()}
-                </div>
-                <div className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
-                  {isEn ? 'items redacted' : '处已脱敏'}
-                </div>
-                <div className="mt-3 flex flex-wrap gap-x-3 gap-y-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
-                  <span><strong className="font-semibold text-[var(--text-primary)]">{summary.uniqueCount}</strong> {isEn ? 'unique' : '不同的值'}</span>
-                  <span><strong className="font-semibold text-[var(--text-primary)]">{summary.requestCount}</strong> {isEn ? 'requests' : '请求'}</span>
-                  <span style={{ color: summary.restoredValues > 0 ? '#22c55e' : undefined }}>
-                    <strong className="font-semibold">{summary.restoredValues}</strong> {isEn ? 'restored' : '已恢复'}
-                  </span>
-                  {summary.unrestoredValues > 0 && (
-                    <span className="text-amber-500">
-                      <strong className="font-semibold">{summary.unrestoredValues}</strong> {isEn ? 'not echoed' : '未出现'}
-                    </span>
-                  )}
+            <div className="mt-5 grid gap-5 lg:grid-cols-[1fr_240px]">
+              {/* Original 3-stage local protection summary */}
+              <div
+                className="flex flex-col justify-between gap-4 rounded-2xl border p-4"
+                style={{
+                  backgroundColor: 'var(--bg-app)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                  {/* Stage 1: Local Input */}
+                  <div
+                    className="flex flex-col justify-between rounded-xl border p-3"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-subtle)',
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[10px] font-medium" style={{ color: 'var(--text-muted)' }}>
+                        01 · {isEn ? 'INPUT' : '本机识别'}
+                      </span>
+                      <img
+                        src="/noriless-logo.png"
+                        alt="NoriLess"
+                        className="h-5 w-5 rounded-md object-cover"
+                      />
+                    </div>
+                    <div className="mt-3">
+                      <div className="font-mono text-sm font-semibold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                        {summary.totalHits.toLocaleString()} {isEn ? 'hits' : '处'}
+                      </div>
+                      <div className="mt-0.5 text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                        {isEn ? `${summary.uniqueCount} unique values` : `${summary.uniqueCount} 个不同值`}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Stage 2: Masked Locally */}
+                  <div
+                    className="flex flex-col justify-between rounded-xl border p-3"
+                    style={{
+                      backgroundColor: 'var(--accent-soft)',
+                      borderColor: privacy.enabled ? 'var(--accent)' : 'var(--border-subtle)',
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[10px] font-medium" style={{ color: 'var(--accent)' }}>
+                        02 · {isEn ? 'MASKED' : '本地脱敏'}
+                      </span>
+                      <ShieldCheck className="h-4 w-4" style={{ color: 'var(--accent)' }} />
+                    </div>
+                    <div className="mt-3">
+                      <div className="font-mono text-sm font-semibold tabular-nums" style={{ color: 'var(--accent)' }}>
+                        {isEn ? '0 leaked' : '0 原文泄露'}
+                      </div>
+                      <div className="mt-0.5 text-[10.5px]" style={{ color: 'var(--text-secondary)' }}>
+                        {isEn ? `${summary.restoredValues} restored in reply` : `回复已还原 ${summary.restoredValues} 处`}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Stage 3: Sent to Provider */}
+                  <div
+                    className="flex flex-col justify-between rounded-xl border p-3"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-subtle)',
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[10px] font-medium" style={{ color: 'var(--text-muted)' }}>
+                        03 · {isEn ? 'PROVIDER' : '发往厂商'}
+                      </span>
+                      <ModelIcon
+                        name={summary.topProvider?.id || 'openai'}
+                        fallbackName={summary.topProvider?.name}
+                        size={18}
+                      />
+                    </div>
+                    <div className="mt-3">
+                      <div className="truncate text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+                        {summary.topProvider?.name || (isEn ? 'Provider' : '模型厂商')}
+                      </div>
+                      <div className="mt-0.5 text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                        {isEn ? 'Placeholders only' : '仅接收占位符'}
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
-                {/* Mini bar chart */}
-                <div className="mt-5">
-                  <div className="flex h-12 items-end gap-1">
+                <div
+                  className="flex flex-wrap items-center justify-between gap-2 border-t pt-2.5 text-[11px]"
+                  style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
+                >
+                  <span>
+                    {isEn
+                      ? 'All redaction & restoration happens locally — logs store masked previews only'
+                      : '所有脱敏与还原均在本机完成，脱敏日志仅保存掩码预览'}
+                  </span>
+                  <span
+                    className="inline-flex items-center gap-1.5 font-medium"
+                    style={{ color: privacy.enabled ? 'var(--accent)' : '#ef4444' }}
+                  >
+                    <span
+                      className="h-1.5 w-1.5 rounded-full"
+                      style={{ backgroundColor: privacy.enabled ? 'var(--accent)' : '#ef4444' }}
+                    />
+                    <span>{privacy.enabled ? (isEn ? 'Shield Active' : '防护中') : (isEn ? 'Shield Paused' : '已暂停')}</span>
+                  </span>
+                </div>
+              </div>
+
+              {/* Compact KPI & trend column (matching Usage tab rhythm) */}
+              <div
+                className="flex flex-col justify-between rounded-2xl border p-4"
+                style={{
+                  backgroundColor: 'var(--bg-elevated)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                <div>
+                  <div className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
+                    {isEn ? `Last ${days}d redacted` : `近 ${days} 天累计脱敏`}
+                  </div>
+                  <div className="mt-1 flex items-baseline gap-1.5">
+                    <span className="font-mono text-3xl font-semibold tracking-tight tabular-nums">
+                      {summary.totalHits.toLocaleString()}
+                    </span>
+                    <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                      {isEn ? 'items' : '处'}
+                    </span>
+                  </div>
+                  <div className="mt-2.5 grid grid-cols-2 gap-1.5 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                    <span><strong className="font-mono font-semibold text-[var(--text-primary)]">{summary.requestCount}</strong> {isEn ? 'reqs' : '次请求'}</span>
+                    <span><strong className="font-mono font-semibold text-[var(--text-primary)]">{summary.uniqueCount}</strong> {isEn ? 'unique' : '种值'}</span>
+                    <span style={{ color: summary.restoredValues > 0 ? '#22c55e' : undefined }}>
+                      <strong className="font-mono font-semibold">{summary.restoredValues}</strong> {isEn ? 'restored' : '已还原'}
+                    </span>
+                    {summary.unrestoredValues > 0 && (
+                      <span className="text-amber-500">
+                        <strong className="font-mono font-semibold">{summary.unrestoredValues}</strong> {isEn ? 'unused' : '未回显'}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="mt-4">
+                  <div className="flex h-10 items-end gap-1">
                     {summary.buckets.map((b, idx) => {
                       const pct = b.count > 0 ? Math.max(12, Math.round((b.count / summary.maxBucket) * 100)) : 4;
                       return (
                         <div
                           key={idx}
-                          className="group relative flex-1 rounded-t-sm transition"
+                          className="flex-1 rounded-t-sm transition"
                           style={{
                             height: `${pct}%`,
                             backgroundColor: b.isToday && b.count > 0
                               ? 'var(--accent)'
                               : b.count > 0
                                 ? 'var(--border-strong)'
-                                : 'var(--bg-elevated)',
+                                : 'var(--bg-surface)',
                           }}
                           title={isEn ? `${b.label}: ${b.count} masked` : `${b.label}: ${b.count} 处`}
                         />
@@ -631,69 +759,6 @@ export function RedactionLogView() {
                     <span>{summary.buckets[0]?.label}</span>
                     <span>{isEn ? 'Today' : '今天'}</span>
                   </div>
-                </div>
-              </div>
-
-              {/* Clean flow graphic: NoriLess -> Shield -> Vendor */}
-              <div
-                className="flex flex-col items-center justify-center rounded-2xl border px-6 py-6"
-                style={{
-                  backgroundColor: 'var(--bg-app)',
-                  borderColor: 'var(--border-subtle)',
-                }}
-              >
-                <div className="flex w-full max-w-lg items-center justify-between gap-3">
-                  <div className="flex items-center gap-2.5">
-                    <img
-                      src="/noriless-logo.png"
-                      alt="NoriLess"
-                      className="h-8 w-8 rounded-lg object-cover shadow-xs"
-                    />
-                    <div>
-                      <div className="text-xs font-semibold">NoriLess</div>
-                      <div className="font-mono text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                        {summary.totalHits.toLocaleString()}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Flow line SVG */}
-                  <div className="relative flex flex-1 items-center justify-center">
-                    <svg viewBox="0 0 220 48" className="h-12 w-full" fill="none">
-                      <path d="M0 24 C60 24, 70 8, 110 8 C150 8, 160 24, 220 24" stroke="var(--border-strong)" strokeWidth="1.2" opacity="0.55" />
-                      <path d="M0 24 C60 24, 70 40, 110 40 C150 40, 160 24, 220 24" stroke="var(--border-strong)" strokeWidth="1.2" opacity="0.55" />
-                      <path d="M0 24 L220 24" stroke="var(--accent)" strokeWidth="1.6" strokeDasharray="4 4" opacity="0.8" />
-                    </svg>
-                    <div
-                      className="absolute flex h-9 w-9 items-center justify-center rounded-full border shadow-sm"
-                      style={{
-                        backgroundColor: 'var(--bg-surface)',
-                        borderColor: 'var(--accent)',
-                        color: 'var(--accent)',
-                      }}
-                    >
-                      <ShieldCheck className="h-4 w-4" />
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2.5">
-                    <ModelIcon
-                      name={summary.topProvider?.id || 'openai'}
-                      fallbackName={summary.topProvider?.name}
-                      size={24}
-                    />
-                    <div>
-                      <div className="text-xs font-semibold">
-                        {summary.topProvider?.name || (isEn ? 'Provider' : '模型厂商')}
-                      </div>
-                      <div className="font-mono text-[10px]" style={{ color: 'var(--accent)' }}>
-                        {isEn ? '0 plaintext leaked' : '0 原文泄露'}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-                <div className="mt-4 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                  {isEn ? 'All redaction & restoration happens locally — logs store masked previews only' : 'NoriLess 在这台电脑上完成脱敏与还原，脱敏日志仅保存掩码预览'}
                 </div>
               </div>
             </div>

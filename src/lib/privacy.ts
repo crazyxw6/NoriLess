@@ -75,7 +75,7 @@ export function createRedactionContext(): RedactionContext {
 }
 
 // ---------------------------------------------------------------------------
-// In-memory cross-turn known-value memory (inspired by magpie/internal/redact/known.go)
+// In-memory cross-turn known-value memory
 // NEVER persisted to localStorage / disk — cleared on page refresh.
 // If a sensitive value is redacted once, it is caught again in later turns
 // (including inside AI replies or prose with no surrounding label!) as `之前见过`.
@@ -134,7 +134,7 @@ function cnIdCardCheck(id: string): boolean {
   return id[17].toUpperCase() === codes[sum % 11];
 }
 
-/** Chinese GB 32100 18-char Unified Social Credit Code checksum (same math as magpie/uscc.go) */
+/** Chinese GB 32100 18-char Unified Social Credit Code checksum */
 const USCC_ALPHABET = '0123456789ABCDEFGHJKLMNPQRTUWXY';
 function usccCheck(code: string): boolean {
   if (code.length !== 18) return false;
@@ -151,7 +151,7 @@ function usccCheck(code: string): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// Helpers & shape-preserving generator (inspired by magpie/internal/redact/shape.go)
+// Helpers & shape-preserving generator
 // ---------------------------------------------------------------------------
 
 function escapeRegExp(text: string): string {
@@ -420,7 +420,7 @@ export function redactText(
     return shieldValue(replacement);
   };
 
-  // 0. Cross-turn in-memory known values (longest first, inspired by magpie/known.go)
+  // 0. Cross-turn in-memory known values (longest first)
   //    Catches previously redacted secrets/info even when echoed by AI or pasted with no label!
   if (knownValuesMemory.size > 0) {
     const sortedKnown = [...knownValuesMemory.entries()].sort(
