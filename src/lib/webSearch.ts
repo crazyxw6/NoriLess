@@ -291,42 +291,97 @@ export async function performWebSearch(
     let specificError: string | undefined;
 
     if (engine === 'bing') {
-      const headers: Record<string, string> = {
-        Accept: 'text/html,application/xhtml+xml',
-        'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      const hasCjk = /[\u4e00-\u9fff]/.test(query);
+      const countParam = Math.min(12, maxResults + 4);
+      const primaryHost = hasCjk ? 'https://cn.bing.com' : 'https://www.bing.com';
+      const fallbackHost = hasCjk ? 'https://www.bing.com' : 'https://cn.bing.com';
+      const langParam = hasCjk ? '&ensearch=0' : '';
+      const ua =
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+      const acceptLang = hasCjk ? 'zh-CN,zh;q=0.9,en;q=0.8' : 'en-US,en;q=0.9,zh-CN;q=0.8';
+      const lastStatuses: number[] = [];
+      let sawChallenge = false;
+
+      const tryBingHost = async (host: string): Promise<WebSearchResultItem[]> => {
+        const htmlUrl = `${host}/search?q=${encodeURIComponent(query)}${langParam}&count=${countParam}`;
+        const htmlRes = await smartFetch(
+          htmlUrl,
+          {
+            method: 'GET',
+            headers: {
+              Accept: 'text/html,application/xhtml+xml',
+              'Accept-Language': acceptLang,
+              'User-Agent': ua,
+            },
+            signal: controller.signal,
+          },
+          requestOptions,
+        ).catch(() => null);
+
+        if (htmlRes) {
+          lastStatuses.push(htmlRes.status);
+          if (htmlRes.ok) {
+            const html = await htmlRes.text();
+            const parsed = parseBingHtml(html, maxResults);
+            if (parsed.length > 0) return parsed;
+            if (isBingChallenge(html)) {
+              sawChallenge = true;
+              return [];
+            }
+          }
+        }
+
+        if (controller.signal.aborted) return [];
+
+        // Fallback to Bing RSS on the same host when HTML returns no parseable cards
+        const rssUrl = `${host}/search?format=rss&q=${encodeURIComponent(query)}${langParam}&count=${countParam}`;
+        const rssRes = await smartFetch(
+          rssUrl,
+          {
+            method: 'GET',
+            headers: {
+              Accept: 'application/rss+xml,application/xml,text/xml;q=0.9,*/*;q=0.8',
+              'Accept-Language': acceptLang,
+              'User-Agent': ua,
+            },
+            signal: controller.signal,
+          },
+          requestOptions,
+        ).catch(() => null);
+
+        if (rssRes) {
+          lastStatuses.push(rssRes.status);
+          if (rssRes.ok) {
+            const xml = await rssRes.text();
+            const parsedRss = parseBingRss(xml, maxResults);
+            if (parsedRss.length > 0) return parsedRss;
+          }
+        }
+        return [];
       };
-      const url = `https://www.bing.com/search?q=${encodeURIComponent(query)}&count=${Math.min(12, maxResults + 4)}`;
-      const res = await smartFetch(url, { method: 'GET', headers, signal: controller.signal }, requestOptions);
-      if (!res.ok) throw new Error(`Bing 搜索返回 HTTP ${res.status}`);
-      const html = await res.text();
-      results = parseBingHtml(html, maxResults);
+
+      results = await tryBingHost(primaryHost);
+      if (results.length === 0 && !sawChallenge && !controller.signal.aborted) {
+        results = await tryBingHost(fallbackHost);
+      }
+
+      if (controller.signal.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
 
       if (results.length === 0) {
-        if (isBingChallenge(html)) {
+        if (sawChallenge) {
           failed = true;
           specificError = 'Bing 当前触发了人机验证，请稍后重试、切换网络节点或配置自定义搜索 API。';
-        } else {
-          // Fallback to Bing RSS when HTML markup changes or yields no parseable cards
-          const rssUrl = `https://www.bing.com/search?format=rss&q=${encodeURIComponent(query)}&count=${Math.min(12, maxResults + 4)}`;
-          const rssRes = await smartFetch(
-            rssUrl,
-            {
-              method: 'GET',
-              headers: {
-                Accept: 'application/rss+xml,application/xml,text/xml;q=0.9,*/*;q=0.8',
-                'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
-                'User-Agent': headers['User-Agent'],
-              },
-              signal: controller.signal,
-            },
-            requestOptions,
-          ).catch(() => null);
-          if (rssRes?.ok) {
-            const xml = await rssRes.text();
-            results = parseBingRss(xml, maxResults);
+        } else if (lastStatuses.length === 0) {
+          if (!isTauriRuntime()) {
+            throw new TypeError('Failed to fetch');
           }
+          failed = true;
+          specificError = '无法连接 Bing 搜索服务，请检查网络或代理设置。';
+        } else {
+          const uniqStatuses = [...new Set(lastStatuses)].join('/');
+          specificError = `Bing 未返回可解析结果（HTTP ${uniqStatuses}，HTML/RSS 均为空；可切换网络节点或配置自定义搜索 API）`;
         }
       }
     } else if (engine === 'duckduckgo') {

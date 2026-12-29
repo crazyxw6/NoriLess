@@ -790,7 +790,6 @@ export async function streamChatCompletion(
   };
 
   if (privacy?.enabled && privacyCtx.total > 0) {
-    callbacks.onRedactionSummary?.(privacyCtx.total);
     if (Object.keys(redactedByMsgId).length > 0) {
       callbacks.onRedactedMessages?.(redactedByMsgId);
     }
