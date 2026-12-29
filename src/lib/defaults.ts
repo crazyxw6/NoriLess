@@ -20,7 +20,7 @@ export const REASONING_LEVELS: Array<{
   { value: 'high', label: '深度', shortLabel: '深度', desc: '充分推理，适合难题、数学与代码' },
 ];
 
-export const APP_VERSION = '0.2.18';
+export const APP_VERSION = '0.2.19';
 export const OFFICIAL_GITHUB_REPO = 'crazyxw6/NoriLess';
 
 export const ACCENT_PALETTES: Record<
@@ -195,7 +195,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   proxyBypass: 'localhost,127.0.0.1,::1',
   webSearch: {
     enabled: false,
-    engine: 'bing',
+    engine: 'exa',
     maxResults: 6,
     customUrl: '',
     customApiKey: '',

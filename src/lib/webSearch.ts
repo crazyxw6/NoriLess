@@ -17,10 +17,16 @@ export const WEB_SEARCH_ENGINES: Array<{
   desc: string;
 }> = [
   {
+    id: 'exa',
+    name: 'Exa',
+    badge: '免 Key',
+    desc: '语义 AI 检索，开箱即用，支持网页版与桌面端直连',
+  },
+  {
     id: 'bing',
     name: 'Bing',
     badge: '免 Key',
-    desc: '微软必应免 Key 网页搜索（已启用严格安全过滤与 RSS/备用域名回退）',
+    desc: '微软必应免 Key 网页搜索（含严格安全过滤与 RSS/备用域名回退）',
   },
   {
     id: 'custom',
@@ -28,7 +34,7 @@ export const WEB_SEARCH_ENGINES: Array<{
     badge: 'API',
     needsKey: true,
     needsUrl: true,
-    desc: '接入自定义 JSON 搜索 API（支持 POST/GET，如 Tavily / Exa / Brave / SearXNG 等）',
+    desc: '接入任意兼容 JSON 的搜索 API（POST 优先，自动回退 GET）',
   },
 ];
 
@@ -210,6 +216,73 @@ export function buildContextualSearchQuery(
   return `${anchor} ${extra}`.slice(0, 160);
 }
 
+function parseExaMcpResponse(rawText: string, maxResults: number): WebSearchResultItem[] {
+  let payloadText = '';
+  const dataLines = rawText
+    .split(/\r?\n/)
+    .filter((l) => l.startsWith('data:'))
+    .map((l) => l.slice(5).trim())
+    .filter(Boolean);
+  const candidates = dataLines.length > 0 ? dataLines : [rawText.trim()];
+
+  for (const line of candidates) {
+    try {
+      const json = JSON.parse(line) as {
+        result?: { content?: Array<{ type?: string; text?: string }> };
+      };
+      const block = json.result?.content?.find((c) => typeof c.text === 'string')?.text;
+      if (block) {
+        payloadText = block;
+        break;
+      }
+    } catch {
+      // skip non-JSON SSE lines
+    }
+  }
+  if (!payloadText) return [];
+
+  const sections = payloadText.split(/\n-{3,}\n/);
+  const items: WebSearchResultItem[] = [];
+  const seen = new Set<string>();
+
+  for (const sec of sections) {
+    if (items.length >= maxResults) break;
+    const titleMatch = sec.match(/^Title:\s*(.+)$/m);
+    const urlMatch = sec.match(/^URL:\s*(\S+)$/m);
+    const rawUrl = urlMatch?.[1]?.trim() || '';
+    const safeUrl = safeHttpUrl(rawUrl);
+    const title = (titleMatch?.[1] || '').replace(/\s+/g, ' ').trim();
+    if (!safeUrl || !title || seen.has(safeUrl)) continue;
+    seen.add(safeUrl);
+
+    const hlIdx = sec.search(/^Highlights:\s*/m);
+    const rawSnippet =
+      hlIdx >= 0
+        ? sec.slice(hlIdx).replace(/^Highlights:\s*/m, '')
+        : sec.replace(/^(Title|URL|Published|Author):.*$/gm, '');
+    const snippet = rawSnippet
+      .replace(/[#>*`]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 260);
+    items.push({
+      title,
+      url: safeUrl,
+      snippet,
+      domain: getDomain(safeUrl),
+    });
+  }
+  return items;
+}
+
+function anchorRelativeDateQuery(query: string): string {
+  if (!/(今天|今日|昨天|昨日|明天|明日|后天|今年|本月)/.test(query)) return query;
+  if (/\b20\d{2}\b|20\d{2}年/.test(query)) return query;
+  const now = new Date();
+  const dateLabel = `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日`;
+  return `${dateLabel} ${query}`.slice(0, 160);
+}
+
 export async function performWebSearch(
   rawQuery: string,
   searchSettings: WebSearchSettings,
@@ -218,8 +291,9 @@ export async function performWebSearch(
   signal?: AbortSignal,
 ): Promise<WebSearchMeta> {
   const startedAt = Date.now();
-  const baseQuery = stripConversationalFillers(buildSearchQuery(rawQuery));
-  const engine = searchSettings.engine || 'bing';
+  const cleanedBase = stripConversationalFillers(buildSearchQuery(rawQuery));
+  const baseQuery = anchorRelativeDateQuery(cleanedBase);
+  const engine = searchSettings.engine || 'exa';
   const maxResults = Math.min(10, Math.max(1, Math.round(searchSettings.maxResults || 6)));
 
   if (!baseQuery) {
@@ -254,7 +328,32 @@ export async function performWebSearch(
     let failed = false;
     let specificError: string | undefined;
 
-    if (engine === 'bing') {
+    if (engine === 'exa') {
+      const res = await smartFetch(
+        'https://mcp.exa.ai/mcp',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json, text/event-stream',
+          },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'tools/call',
+            params: {
+              name: 'web_search_exa',
+              arguments: { query, numResults: maxResults },
+            },
+          }),
+          signal: controller.signal,
+        },
+        requestOptions,
+      );
+      if (!res.ok) throw new Error(`Exa 免 Key 搜索返回 HTTP ${res.status}`);
+      const rawText = await res.text();
+      results = parseExaMcpResponse(rawText, maxResults);
+    } else if (engine === 'bing') {
       const hasCjk = /[\u4e00-\u9fff]/.test(query);
       const countParam = Math.min(12, maxResults + 4);
       const primaryHost = hasCjk ? 'https://cn.bing.com' : 'https://www.bing.com';
@@ -469,7 +568,7 @@ export async function performWebSearch(
     const msg = isAbort
       ? '搜索超时（14 秒）'
       : isBrowserCors
-        ? '网页版受浏览器跨域（CORS）限制，无法直连免 Key 搜索引擎；请使用 Windows 客户端或配置支持 CORS 的自定义搜索 API。'
+        ? '网页版受浏览器跨域（CORS）限制，无法直连 Bing；请切换为 Exa（免 Key，支持网页版直连）、使用 Windows 客户端或配置支持 CORS 的自定义搜索 API。'
         : rawMsg;
     return {
       query,

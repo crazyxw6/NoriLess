@@ -28,7 +28,7 @@ export type SoundStyle =
 
 export type ProxyMode = 'system' | 'custom' | 'none';
 
-export type WebSearchEngine = 'bing' | 'custom';
+export type WebSearchEngine = 'exa' | 'bing' | 'custom';
 
 export type CustomSearchAuthHeader = 'bearer' | 'x-api-key';
 
@@ -39,7 +39,7 @@ export interface WebSearchSettings {
   customUrl?: string;
   customApiKey?: string;
   customAuthHeader?: CustomSearchAuthHeader;
-  // Legacy optional fields kept for seamless upgrade migration
+  // Legacy optional fields kept only for seamless upgrade migration
   tavilyApiKey?: string;
   searxngUrl?: string;
 }

@@ -192,29 +192,29 @@ function transformStoredJsonForEncryption(raw: string): {
       }
     }
 
-    const rawSearchKey =
-      nextSettings?.webSearch?.customApiKey || nextSettings?.webSearch?.tavilyApiKey || '';
-    if (rawSearchKey && !isEncryptedSecret(rawSearchKey)) {
-      const cachedSearchKey = getCachedCiphertext(rawSearchKey);
-      const isCustom = Boolean(nextSettings?.webSearch?.customApiKey);
-      if (cachedSearchKey && cachedSearchKey !== rawSearchKey) {
+    if (nextSettings?.webSearch) {
+      const wsKeyFields = ['customApiKey', 'tavilyApiKey'] as const;
+      const wsPatch: Record<string, string> = {};
+      let wsChanged = false;
+      for (const field of wsKeyFields) {
+        const val = nextSettings.webSearch[field] ?? '';
+        if (val && !isEncryptedSecret(val)) {
+          const cached = getCachedCiphertext(val);
+          if (cached && cached !== val) {
+            wsPatch[field] = cached;
+            wsChanged = true;
+          } else {
+            needsAsyncEncrypt = true;
+            wsPatch[field] = '';
+            wsChanged = true;
+          }
+        }
+      }
+      if (wsChanged) {
         changed = true;
         nextSettings = {
-          ...nextSettings!,
-          webSearch: {
-            ...nextSettings!.webSearch!,
-            ...(isCustom ? { customApiKey: cachedSearchKey } : { tavilyApiKey: cachedSearchKey }),
-          },
-        };
-      } else {
-        needsAsyncEncrypt = true;
-        changed = true;
-        nextSettings = {
-          ...nextSettings!,
-          webSearch: {
-            ...nextSettings!.webSearch!,
-            ...(isCustom ? { customApiKey: '' } : { tavilyApiKey: '' }),
-          },
+          ...nextSettings,
+          webSearch: { ...nextSettings.webSearch, ...wsPatch },
         };
       }
     }
@@ -347,15 +347,13 @@ async function encryptAllProvidersInPlace(): Promise<void> {
     const rawProxy = memState.settings.proxyUrl ?? '';
     const encProxy = hasProxyCredentials(rawProxy) ? await encryptSecret(rawProxy) : rawProxy;
 
-    const rawCustomSearchKey = memState.settings.webSearch?.customApiKey ?? '';
-    const encCustomSearchKey =
-      rawCustomSearchKey && !isEncryptedSecret(rawCustomSearchKey)
-        ? await encryptSecret(rawCustomSearchKey)
-        : rawCustomSearchKey;
-
-    const rawTavily = memState.settings.webSearch?.tavilyApiKey ?? '';
-    const encTavily =
-      rawTavily && !isEncryptedSecret(rawTavily) ? await encryptSecret(rawTavily) : rawTavily;
+    const encryptedSearchKeys = new Map<string, string>();
+    for (const field of ['customApiKey', 'tavilyApiKey'] as const) {
+      const rawVal = memState.settings.webSearch?.[field] ?? '';
+      if (rawVal && !isEncryptedSecret(rawVal)) {
+        encryptedSearchKeys.set(field, await encryptSecret(rawVal));
+      }
+    }
 
     const latestRaw = window.localStorage.getItem(STORAGE_KEY);
     if (!latestRaw) return;
@@ -401,30 +399,26 @@ async function encryptAllProvidersInPlace(): Promise<void> {
       finalSettings = { ...finalSettings, proxyUrl: encProxy };
     }
 
-    if (
-      finalSettings?.webSearch &&
-      encCustomSearchKey &&
-      isEncryptedSecret(encCustomSearchKey) &&
-      finalSettings.webSearch.customApiKey !== encCustomSearchKey
-    ) {
-      changed = true;
-      finalSettings = {
-        ...finalSettings,
-        webSearch: { ...finalSettings.webSearch, customApiKey: encCustomSearchKey },
-      };
-    }
-
-    if (
-      finalSettings?.webSearch &&
-      encTavily &&
-      isEncryptedSecret(encTavily) &&
-      finalSettings.webSearch.tavilyApiKey !== encTavily
-    ) {
-      changed = true;
-      finalSettings = {
-        ...finalSettings,
-        webSearch: { ...finalSettings.webSearch, tavilyApiKey: encTavily },
-      };
+    if (finalSettings?.webSearch && encryptedSearchKeys.size > 0) {
+      const wsPatch: Record<string, string> = {};
+      let wsChanged = false;
+      for (const [field, encVal] of encryptedSearchKeys.entries()) {
+        if (
+          encVal &&
+          isEncryptedSecret(encVal) &&
+          (finalSettings.webSearch as unknown as Record<string, string | undefined>)[field] !== encVal
+        ) {
+          wsPatch[field] = encVal;
+          wsChanged = true;
+        }
+      }
+      if (wsChanged) {
+        changed = true;
+        finalSettings = {
+          ...finalSettings,
+          webSearch: { ...finalSettings.webSearch, ...wsPatch },
+        };
+      }
     }
 
     if (changed) {
@@ -522,16 +516,17 @@ async function hydrateDecryptedApiKeys(): Promise<void> {
     const storedProxy = state.settings.proxyUrl ?? '';
     const hasEncryptedProxy = Boolean(storedProxy && isEncryptedSecret(storedProxy));
     const hasPlaintextProxy = hasProxyCredentials(storedProxy);
-    const storedCustomSearchKey = state.settings.webSearch?.customApiKey ?? '';
-    const hasEncryptedCustomSearch = Boolean(
-      storedCustomSearchKey && isEncryptedSecret(storedCustomSearchKey),
+    const searchKeyFields = ['customApiKey', 'tavilyApiKey'] as const;
+    const storedSearchKeys = searchKeyFields.map((field) => ({
+      field,
+      value: state.settings.webSearch?.[field] ?? '',
+    }));
+    const hasEncryptedSearchKey = storedSearchKeys.some(
+      (k) => Boolean(k.value && isEncryptedSecret(k.value)),
     );
-    const hasPlaintextCustomSearch = Boolean(
-      storedCustomSearchKey && !isEncryptedSecret(storedCustomSearchKey),
+    const hasPlaintextSearchKey = storedSearchKeys.some(
+      (k) => Boolean(k.value && !isEncryptedSecret(k.value)),
     );
-    const storedTavily = state.settings.webSearch?.tavilyApiKey ?? '';
-    const hasEncryptedTavily = Boolean(storedTavily && isEncryptedSecret(storedTavily));
-    const hasPlaintextTavily = Boolean(storedTavily && !isEncryptedSecret(storedTavily));
 
     let nextProviders = state.providers;
     let nextSettings = state.settings;
@@ -563,22 +558,20 @@ async function hydrateDecryptedApiKeys(): Promise<void> {
       shouldPatch = true;
     }
 
-    if (hasEncryptedCustomSearch && active && nextSettings.webSearch) {
-      const plainCustomSearch = await decryptSecret(storedCustomSearchKey);
-      nextSettings = {
-        ...nextSettings,
-        webSearch: { ...nextSettings.webSearch, customApiKey: plainCustomSearch },
-      };
-      shouldPatch = true;
-    }
-
-    if (hasEncryptedTavily && active && nextSettings.webSearch) {
-      const plainTavily = await decryptSecret(storedTavily);
-      nextSettings = {
-        ...nextSettings,
-        webSearch: { ...nextSettings.webSearch, tavilyApiKey: plainTavily },
-      };
-      shouldPatch = true;
+    if (hasEncryptedSearchKey && active && nextSettings.webSearch) {
+      const wsPatch: Record<string, string> = {};
+      for (const { field, value } of storedSearchKeys) {
+        if (value && isEncryptedSecret(value)) {
+          wsPatch[field] = await decryptSecret(value);
+        }
+      }
+      if (Object.keys(wsPatch).length > 0) {
+        nextSettings = {
+          ...nextSettings,
+          webSearch: { ...nextSettings.webSearch, ...wsPatch },
+        };
+        shouldPatch = true;
+      }
     }
 
     useChatStore.setState({
@@ -590,8 +583,7 @@ async function hydrateDecryptedApiKeys(): Promise<void> {
       (hasPlaintextKey ||
         hasPlaintextTerms ||
         hasPlaintextProxy ||
-        hasPlaintextCustomSearch ||
-        hasPlaintextTavily) &&
+        hasPlaintextSearchKey) &&
       active
     ) {
       await encryptAllProvidersInPlace();
@@ -1849,24 +1841,24 @@ export const useChatStore = create<ChatState>()(
                 ...DEFAULT_SETTINGS.webSearch!,
                 ...savedWs,
               };
-              if (rawEngine === 'tavily') {
-                return {
-                  ...base,
-                  engine: base.tavilyApiKey ? ('custom' as const) : ('bing' as const),
-                  customUrl: base.customUrl || (base.tavilyApiKey ? 'https://api.tavily.com/search' : ''),
-                  customApiKey: base.customApiKey || base.tavilyApiKey || '',
-                  customAuthHeader: base.customAuthHeader || ('bearer' as const),
-                };
-              }
-              if (rawEngine === 'searxng') {
-                return {
-                  ...base,
-                  engine: base.searxngUrl ? ('custom' as const) : ('bing' as const),
-                  customUrl: base.customUrl || (base.searxngUrl ? `${base.searxngUrl.replace(/\/+$/, '')}/search` : ''),
-                };
-              }
-              if (rawEngine !== 'bing' && rawEngine !== 'custom') {
-                return { ...base, engine: 'bing' as const };
+              const validEngines = new Set(['exa', 'bing', 'custom']);
+              if (!validEngines.has(rawEngine)) {
+                if (rawEngine === 'tavily' && base.tavilyApiKey) {
+                  return {
+                    ...base,
+                    engine: 'custom' as const,
+                    customUrl: base.customUrl || 'https://api.tavily.com/search',
+                    customApiKey: base.customApiKey || base.tavilyApiKey,
+                  };
+                }
+                if (rawEngine === 'searxng' && base.searxngUrl) {
+                  return {
+                    ...base,
+                    engine: 'custom' as const,
+                    customUrl: base.customUrl || `${base.searxngUrl.replace(/\/+$/, '')}/search`,
+                  };
+                }
+                return { ...base, engine: 'exa' as const };
               }
               return base;
             })(),
