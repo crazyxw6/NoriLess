@@ -6,6 +6,7 @@
   <p>
     <a href="./README.md">简体中文</a> &nbsp;|&nbsp;
     <strong>English</strong> &nbsp;|&nbsp;
+    <a href="https://noriless.thevibehosting.com/">Live Demo</a> &nbsp;|&nbsp;
     <a href="https://github.com/crazyxw6/NoriLess/releases">Releases</a> &nbsp;|&nbsp;
     <a href="https://github.com/crazyxw6/NoriLess/issues">Issues</a>
   </p>
@@ -93,6 +94,11 @@ Inspect every masked item side-by-side (masked preview vs. actual outbound paylo
 ---
 
 ## ⚡ Quick Start
+
+### Live Web Demo (No Download)
+- **URL**: [https://noriless.thevibehosting.com/](https://noriless.thevibehosting.com/)
+- Each visitor's chats and API keys stay strictly inside **their own browser storage** (nothing is stored on the server). The free host may sleep after ~30 minutes of inactivity, so first load can take a few seconds.
+- *For the full experience (CORS-free requests, system/custom proxy, keyless web search, native tray, and verified auto-updates), use the Windows desktop app below.*
 
 ### Windows 10 / 11 (x64) Desktop App (Recommended — No Node.js Needed)
 Download the latest release from [GitHub Releases](https://github.com/crazyxw6/NoriLess/releases/latest):

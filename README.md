@@ -6,6 +6,7 @@
   <p>
     <strong>简体中文</strong> &nbsp;|&nbsp;
     <a href="./README.en.md">English</a> &nbsp;|&nbsp;
+    <a href="https://noriless.thevibehosting.com/">在线体验</a> &nbsp;|&nbsp;
     <a href="https://github.com/crazyxw6/NoriLess/releases">下载/版本</a> &nbsp;|&nbsp;
     <a href="https://github.com/crazyxw6/NoriLess/issues">反馈问题</a>
   </p>
@@ -93,6 +94,11 @@
 ---
 
 ## ⚡ 快速开始
+
+### 在线网页体验（免下载）
+- **在线地址**：[https://noriless.thevibehosting.com/](https://noriless.thevibehosting.com/)
+- 每个人的对话与 API Key 仅保存在**自己浏览器本地**（服务器不存任何数据）；免费容器约 30 分钟无访问会自动休眠，首次打开若稍慢请等待几秒。
+- *完整体验（无跨域限制的接口直连、本地/系统代理、免 Key 联网搜索、文件拖放、系统托盘与自动更新）推荐使用下方 Windows 桌面版。*
 
 ### Windows 10 / 11（64 位）桌面版（推荐 — 什么都不用装，下载即用）
 前往 [GitHub Releases](https://github.com/crazyxw6/NoriLess/releases/latest) 下载：
