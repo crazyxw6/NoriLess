@@ -385,7 +385,10 @@ export function Composer() {
         } catch {
           showTempNotice(`无法解压 ${file.name}，请确认 ZIP 格式有效`);
         }
-      } else if (SAFE_RASTER_IMAGE_TYPES.has(file.type.toLowerCase())) {
+      } else if (
+        SAFE_RASTER_IMAGE_TYPES.has(file.type.toLowerCase()) ||
+        (!file.type && /\.(png|jpe?g|gif|webp)$/i.test(file.name))
+      ) {
         if (file.size > 8 * 1024 * 1024) {
           showTempNotice(`图片 ${file.name} 超过 8MB 上限`);
           continue;
@@ -393,10 +396,19 @@ export function Composer() {
         const dataUrl = await readFileAsDataUrl(file);
         const imgId = createId();
         await putImage(imgId, dataUrl);
+        const inferredMime =
+          file.type ||
+          (/\.webp$/i.test(file.name)
+            ? 'image/webp'
+            : /\.gif$/i.test(file.name)
+              ? 'image/gif'
+              : /\.jpe?g$/i.test(file.name)
+                ? 'image/jpeg'
+                : 'image/png');
         added.push({
           id: imgId,
           name: file.name || 'image.png',
-          mimeType: file.type,
+          mimeType: inferredMime,
           dataUrl,
           kind: 'image',
           size: file.size,
@@ -421,6 +433,8 @@ export function Composer() {
           textContent,
           size: file.size,
         });
+      } else if (file.name) {
+        showTempNotice(`暂不支持的文件类型：${file.name}（支持 PNG/JPG/WEBP/GIF、文本/代码、ZIP）`);
       }
     }
     if (added.length > 0) {
@@ -515,10 +529,43 @@ export function Composer() {
 
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
+    e.stopPropagation();
     setDragging(false);
     const files = Array.from(e.dataTransfer.files);
-    void addFiles(files);
+    if (files.length > 0) void addFiles(files);
   };
+
+  // Prevent accidentally dropped files anywhere in the window from navigating WebView2 away,
+  // and let users drop images/files comfortably into the chat area too.
+  useEffect(() => {
+    const hasFiles = (e: globalThis.DragEvent) =>
+      Boolean(e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files'));
+    const onWinDragOver = (e: globalThis.DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+      setDragging(true);
+    };
+    const onWinDragLeave = (e: globalThis.DragEvent) => {
+      if (!e.relatedTarget) setDragging(false);
+    };
+    const onWinDrop = (e: globalThis.DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      setDragging(false);
+      if (useChatStore.getState().settingsOpen) return;
+      const files = e.dataTransfer ? Array.from(e.dataTransfer.files) : [];
+      if (files.length > 0) void addFiles(files);
+    };
+    window.addEventListener('dragover', onWinDragOver);
+    window.addEventListener('dragleave', onWinDragLeave);
+    window.addEventListener('drop', onWinDrop);
+    return () => {
+      window.removeEventListener('dragover', onWinDragOver);
+      window.removeEventListener('dragleave', onWinDragLeave);
+      window.removeEventListener('drop', onWinDrop);
+    };
+  });
 
   const handleShieldClick = () => {
     if (privacy.enabled) {
@@ -589,15 +636,17 @@ export function Composer() {
       <div
         onDragOver={(e) => {
           e.preventDefault();
+          e.dataTransfer.dropEffect = 'copy';
           setDragging(true);
         }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={handleDrop}
-        className="rounded-2xl border p-2.5 shadow-sm transition"
-        style={{
-          backgroundColor: 'var(--bg-surface)',
-          borderColor: dragging ? 'var(--accent)' : 'var(--border-strong)',
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setDragging(false);
+          }
         }}
+        onDrop={handleDrop}
+        className="noriless-composer rounded-2xl border p-2.5"
+        style={dragging ? { borderColor: 'var(--accent)', boxShadow: 'var(--shadow-composer), 0 0 0 3px var(--accent-soft)' } : undefined}
       >
         {/* Attachment thumbnails & file/archive chips (scrollable cap so composer never gets squeezed) */}
         {attachments.length > 0 && (

@@ -130,14 +130,14 @@ export function SettingsModal() {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 backdrop-blur-[2px] sm:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 backdrop-blur-[4px] sm:p-6"
       onClick={() => setSettingsOpen(false)}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label={t.settingsTitle}
-        className="animate-modal-in flex h-[86vh] max-h-[740px] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border shadow-2xl"
+        className="animate-modal-in noriless-modal flex h-[86vh] max-h-[740px] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border"
         style={{
           backgroundColor: 'var(--bg-surface)',
           borderColor: 'var(--border-strong)',
@@ -252,6 +252,10 @@ function ProvidersTab() {
   const [pickerSelected, setPickerSelected] = useState<Set<string>>(() => new Set());
   const [pickerSearch, setPickerSearch] = useState('');
   const [pickerFilter, setPickerFilter] = useState<'all' | 'new' | 'added'>('all');
+  const [modelTestResults, setModelTestResults] = useState<
+    Record<string, { status: 'testing' | 'ok' | 'err'; latencyMs?: number; message?: string }>
+  >({});
+  const [batchProgress, setBatchProgress] = useState<{ done: number; total: number } | null>(null);
 
   const selected = providers.find((p) => p.id === selectedId) ?? providers[0];
 
@@ -263,6 +267,8 @@ function ProvidersTab() {
     setEditingModelId(null);
     setFetchedModels(null);
     setPickerSelected(new Set());
+    setModelTestResults({});
+    setBatchProgress(null);
     setPickerSearch('');
     setPickerFilter('all');
     setHeadersOpen(false);
@@ -480,22 +486,90 @@ function ProvidersTab() {
     setPickerSelected(new Set());
   };
 
+  const testSingleModel = async (modelId: string) => {
+    setModelTestResults((prev) => ({
+      ...prev,
+      [modelId]: { status: 'testing' },
+    }));
+    const res = await testProviderConnection(selected, modelId, getRequestOpts());
+    setModelTestResults((prev) => ({
+      ...prev,
+      [modelId]: {
+        status: res.ok ? 'ok' : 'err',
+        latencyMs: res.latencyMs,
+        message: res.message,
+      },
+    }));
+    setStatusMsg({
+      type: res.ok ? 'ok' : 'err',
+      text: res.ok ? `${modelId} · ${res.message}` : `测试失败（${modelId}）：${res.message}`,
+    });
+    return res;
+  };
+
   const handleTestConnection = async () => {
     if (selected.models.length === 0) {
       setStatusMsg({ type: 'err', text: '请先添加或获取至少一个模型再测试连接。' });
       return;
     }
+    const targets = selected.models.filter(
+      (m) => !getEffectiveCapabilities(m, selected.modelCapabilities?.[m]).isMedia,
+    );
+    const skippedCount = selected.models.length - targets.length;
+    if (targets.length === 0) {
+      setStatusMsg({
+        type: 'ok',
+        text: '当前列表均为生图/生视频模型，已跳过自动测速以免消耗额度。',
+      });
+      return;
+    }
+
     setTestingConn(true);
     setStatusMsg(null);
-    const targetModel =
-      settings.activeProviderId === selected.id && selected.models.includes(settings.activeModel)
-        ? settings.activeModel
-        : selected.models[0];
-    const res = await testProviderConnection(selected, targetModel, getRequestOpts());
+    setBatchProgress({ done: 0, total: targets.length });
+    setModelTestResults((prev) => {
+      const next = { ...prev };
+      for (const m of targets) next[m] = { status: 'testing' };
+      return next;
+    });
+
+    let done = 0;
+    let okCount = 0;
+    let errCount = 0;
+    const queue = [...targets];
+    const concurrency = Math.min(3, queue.length);
+
+    const worker = async () => {
+      while (queue.length > 0) {
+        const modelId = queue.shift();
+        if (!modelId) break;
+        const res = await testProviderConnection(selected, modelId, getRequestOpts());
+        done += 1;
+        if (res.ok) okCount += 1;
+        else errCount += 1;
+        setModelTestResults((prev) => ({
+          ...prev,
+          [modelId]: {
+            status: res.ok ? 'ok' : 'err',
+            latencyMs: res.latencyMs,
+            message: res.message,
+          },
+        }));
+        setBatchProgress({ done, total: targets.length });
+      }
+    };
+
+    await Promise.all(Array.from({ length: concurrency }, () => worker()));
     setTestingConn(false);
+    setBatchProgress(null);
+
+    const skipSuffix = skippedCount > 0 ? `（已跳过 ${skippedCount} 个媒体模型）` : '';
     setStatusMsg({
-      type: res.ok ? 'ok' : 'err',
-      text: res.ok ? `${targetModel} · ${res.message}` : `测试失败（${targetModel}）：${res.message}`,
+      type: errCount === 0 ? 'ok' : 'err',
+      text:
+        errCount === 0
+          ? `全部 ${okCount} 个模型连接正常${skipSuffix}`
+          : `测试完成：${okCount} 个正常，${errCount} 个失败${skipSuffix}`,
     });
   };
 
@@ -928,13 +1002,16 @@ function ProvidersTab() {
                   borderColor: 'var(--border-strong)',
                   color: 'var(--text-primary)',
                 }}
+                title="并发测试当前服务商的全部对话模型（自动跳过生图/生视频模型）"
               >
                 {testingConn ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
                   <Activity className="h-3.5 w-3.5" />
                 )}
-                <span>{t.testConnection}</span>
+                <span>
+                  {batchProgress ? `测试中 ${batchProgress.done}/${batchProgress.total}` : '测试全部'}
+                </span>
               </button>
               <button
                 type="button"
@@ -1288,6 +1365,45 @@ function ProvidersTab() {
                       })()}
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
+                      {(() => {
+                        const tr = modelTestResults[m];
+                        if (tr?.status === 'ok') {
+                          return (
+                            <span
+                              className="mr-0.5 rounded-md bg-emerald-500/14 px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-600 dark:text-emerald-300"
+                              title={`连接正常（${tr.latencyMs}ms）`}
+                            >
+                              {tr.latencyMs}ms
+                            </span>
+                          );
+                        }
+                        if (tr?.status === 'err') {
+                          return (
+                            <span
+                              className="mr-0.5 rounded-md bg-red-500/14 px-1.5 py-0.5 text-[10px] font-medium text-red-500"
+                              title={tr.message || '连接失败'}
+                            >
+                              失败
+                            </span>
+                          );
+                        }
+                        return null;
+                      })()}
+                      <button
+                        type="button"
+                        disabled={modelTestResults[m]?.status === 'testing'}
+                        onClick={() => void testSingleModel(m)}
+                        className="cursor-pointer rounded-md p-1 opacity-65 transition hover:bg-[var(--bg-hover)] hover:opacity-100 disabled:cursor-wait disabled:opacity-80"
+                        style={{ color: 'var(--text-secondary)' }}
+                        title="测试此模型连接"
+                        aria-label={`测试 ${displayName}`}
+                      >
+                        {modelTestResults[m]?.status === 'testing' ? (
+                          <Loader2 className="h-3 w-3 animate-spin" style={{ color: 'var(--accent)' }} />
+                        ) : (
+                          <Activity className="h-3 w-3" />
+                        )}
+                      </button>
                       <button
                         type="button"
                         onClick={() => startEditModel(m)}

@@ -115,15 +115,12 @@ export function Sidebar({
         }}
       >
         {/* Brand header (draggable in frameless desktop mode) */}
-        <div
-          data-tauri-drag-region
-          className="flex h-14 shrink-0 items-center justify-between px-3.5"
-        >
-          <div data-tauri-drag-region className="flex items-center gap-2.5 select-none">
+        <div className="flex h-14 shrink-0 items-center justify-between px-3.5">
+          <div data-tauri-drag-region className="flex flex-1 items-center gap-2.5 select-none">
             <img
               src="/noriless-logo.png"
               alt="NoriLess"
-              className="h-8 w-8 shrink-0 rounded-[9px] object-cover shadow-xs"
+              className="h-8 w-8 shrink-0 rounded-[9px] object-cover ring-1 ring-black/10 dark:ring-white/12"
             />
             <span className="text-sm font-semibold tracking-tight">NoriLess</span>
           </div>
@@ -133,7 +130,7 @@ export function Sidebar({
               onCollapseDesktop();
               onCloseMobile();
             }}
-            className="cursor-pointer rounded-lg p-1.5 transition hover:bg-[var(--bg-hover)]"
+            className="shrink-0 cursor-pointer rounded-lg p-1.5 transition hover:bg-[var(--bg-hover)]"
             style={{ color: 'var(--text-muted)' }}
             title={t.collapseSidebar}
           >
@@ -146,10 +143,11 @@ export function Sidebar({
           <button
             type="button"
             onClick={handleNewChat}
-            className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border px-3 py-2 text-sm font-medium shadow-xs transition hover:opacity-90"
+            className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border px-3 py-2 text-[13px] font-medium transition hover:bg-[var(--bg-elevated)]"
             style={{
               backgroundColor: 'var(--bg-surface)',
               borderColor: 'var(--border-strong)',
+              boxShadow: 'var(--shadow-card)',
               color: 'var(--text-primary)',
             }}
           >

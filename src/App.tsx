@@ -634,7 +634,7 @@ export default function App() {
               <img
                 src="/noriless-logo.png"
                 alt="NoriLess"
-                className="mb-4 h-20 w-20 rounded-[22%] object-cover shadow-lg"
+                className="mb-4 h-20 w-20 rounded-[22%] object-cover shadow-xl ring-1 ring-black/10 dark:ring-white/12"
               />
 
               <h2 className="text-xl font-semibold tracking-tight">
@@ -670,13 +670,14 @@ export default function App() {
                     key={item.title}
                     type="button"
                     onClick={() => void sendMessage(item.prompt)}
-                    className="cursor-pointer rounded-2xl border p-3.5 text-left transition hover:bg-[var(--bg-hover)]"
-                    style={{ borderColor: 'var(--border-subtle)' }}
+                    className="noriless-prompt-card cursor-pointer rounded-2xl border p-3.5 text-left"
                   >
-                    <div className="text-xs font-semibold">{item.title}</div>
+                    <div className="text-[12.5px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                      {item.title}
+                    </div>
                     <div
                       className="mt-1 line-clamp-2 text-xs leading-relaxed"
-                      style={{ color: 'var(--text-muted)' }}
+                      style={{ color: 'var(--text-secondary)' }}
                     >
                       {item.prompt}
                     </div>
