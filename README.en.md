@@ -46,14 +46,14 @@ No bloated workspaces, no forced accounts, no built-in proxy promos, no telemetr
 ### Pure Chat & Thinking Collapse
 Clean dark/light UI with official model icons, collapsible reasoning timer, per-message privacy badges, and instant search.
 
-![NoriLess pure chat UI with thinking block and privacy shield badges](docs/screenshots/en/chat.png)
+![NoriLess pure chat UI with thinking block and privacy shield badges](docs/screenshots/en/chat.png?v=0.2.15)
 
 ### Local Privacy Redaction & Diff Log
 Inspect every masked item side-by-side (masked preview vs. actual outbound payload sent to the vendor), including shape-preserving fake keys, detection rules, and AI reply scanning.
 
-![NoriLess local privacy redaction dashboard](docs/screenshots/en/redaction-log.png)
+![NoriLess local privacy redaction dashboard](docs/screenshots/en/redaction-log.png?v=0.2.15)
 
-![NoriLess side-by-side privacy redaction diff view](docs/screenshots/en/redaction-diff.png)
+![NoriLess side-by-side privacy redaction diff view](docs/screenshots/en/redaction-diff.png?v=0.2.15)
 
 ---
 

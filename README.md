@@ -46,14 +46,14 @@
 ### 纯净对话 & 深度思考折叠
 支持亮/暗/跟随系统主题，内置官方模型图标、自动折叠的思考计时框、隐私脱敏徽章与会话内搜索。
 
-![NoriLess 纯净对话界面](docs/screenshots/chat.png)
+![NoriLess 纯净对话界面](docs/screenshots/chat.png?v=0.2.15)
 
 ### 本地隐私脱敏 & 对比记录
 每条请求离开发往厂商前自动脱敏，并在本地生成统计看板与左右对照 diff 记录（左侧遮蔽预览，右侧实际发往厂商的仿形假密钥/占位符），同时支持检测 AI 回复并本地还原。
 
-![NoriLess 本地隐私脱敏统计看板](docs/screenshots/redaction-log.png)
+![NoriLess 本地隐私脱敏统计看板](docs/screenshots/redaction-log.png?v=0.2.15)
 
-![NoriLess 本地隐私脱敏左右对照 diff 视图](docs/screenshots/redaction-diff.png)
+![NoriLess 本地隐私脱敏左右对照 diff 视图](docs/screenshots/redaction-diff.png?v=0.2.15)
 
 ---
 
