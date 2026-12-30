@@ -54,6 +54,11 @@
 
 ![NoriLess 纯净对话界面](docs/screenshots/chat.png?v=0.2.15)
 
+### 自定义 API 供应商 & 模型管理
+支持 OpenAI / Anthropic (Claude) / Google Gemini 协议及自定义中转站，拉取模型后可勾选添加、拖拽排序、点切 `看图 / 推理` 标签，并支持单模型测速与 3 并发一键测试全部。
+
+![NoriLess 自定义 API 供应商与模型管理界面](docs/screenshots/providers.png?v=0.2.21)
+
 ### 本地隐私脱敏 & 对比记录
 每条请求离开发往厂商前自动脱敏，并在本地生成统计看板与左右对照 diff 记录（左侧遮蔽预览，右侧实际发往厂商的仿形假密钥/占位符），同时支持检测 AI 回复并本地还原。
 
