@@ -47,7 +47,7 @@ No bloated workspaces, no forced accounts, no built-in proxy promos, no telemetr
 ### Reversible Local Privacy Redaction in 10 Seconds
 Sensitive secrets, emails, phone numbers, IPs, and addresses are replaced with placeholders locally before reaching any LLM vendor — then automatically restored when the reply streams back.
 
-![NoriLess reversible local privacy redaction 10s demo](docs/screenshots/redaction-demo.gif?v=0.2.21)
+![NoriLess reversible local privacy redaction 10s demo](docs/screenshots/en/redaction-demo.gif?v=0.2.21)
 
 ### Pure Chat & Thinking Collapse
 Clean dark/light UI with official model icons, collapsible reasoning timer, per-message privacy badges, and instant search.
