@@ -44,6 +44,11 @@
 
 ## 📸 界面预览
 
+### 10 秒看懂本地可逆隐私脱敏
+发往 AI 厂商前自动把密钥、邮箱、手机号、IP、地址换成占位符；回复回来再在本机自动还原，云端全程零原文泄露。
+
+![NoriLess 本地可逆隐私脱敏 10 秒演示](docs/screenshots/redaction-demo.gif?v=0.2.21)
+
 ### 纯净对话 & 深度思考折叠
 支持亮/暗/跟随系统主题，内置官方模型图标、自动折叠的思考计时框、隐私脱敏徽章与会话内搜索。
 
@@ -102,8 +107,8 @@
 
 ### Windows 10 / 11（64 位）桌面版（推荐 — 什么都不用装，下载即用）
 前往 [GitHub Releases](https://github.com/crazyxw6/NoriLess/releases/latest) 下载：
-- **`NoriLess_0.2.15_x64-portable.zip`**（**~5.8 MB**）— 免安装便携包，解压后双击 `NoriLess.exe` 直接运行
-- **`NoriLess_0.2.15_x64-setup.exe`**（**~4.5 MB**）— 轻量安装包（想要桌面快捷方式，或使用较老/精简版 Win10 担心缺 WebView2 时推荐选这个）
+- **`NoriLess_0.2.21_x64-portable.zip`**（**~5.8 MB**）— 免安装便携包，解压后双击 `NoriLess.exe` 直接运行
+- **`NoriLess_0.2.21_x64-setup.exe`**（**~4.5 MB**）— 轻量安装包（想要桌面快捷方式，或使用较老/精简版 Win10 担心缺 WebView2 时推荐选这个）
 
 > **首次打开小提示：**
 > - **Windows 10 与 Windows 11（64 位）通用**；Win11 系统原生自带 WebView2，开箱即用。

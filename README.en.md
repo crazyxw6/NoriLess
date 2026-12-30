@@ -44,6 +44,11 @@ No bloated workspaces, no forced accounts, no built-in proxy promos, no telemetr
 
 ## 📸 Screenshots
 
+### Reversible Local Privacy Redaction in 10 Seconds
+Sensitive secrets, emails, phone numbers, IPs, and addresses are replaced with placeholders locally before reaching any LLM vendor — then automatically restored when the reply streams back.
+
+![NoriLess reversible local privacy redaction 10s demo](docs/screenshots/redaction-demo.gif?v=0.2.21)
+
 ### Pure Chat & Thinking Collapse
 Clean dark/light UI with official model icons, collapsible reasoning timer, per-message privacy badges, and instant search.
 
@@ -102,8 +107,8 @@ Inspect every masked item side-by-side (masked preview vs. actual outbound paylo
 
 ### Windows 10 / 11 (x64) Desktop App (Recommended — No Node.js Needed)
 Download the latest release from [GitHub Releases](https://github.com/crazyxw6/NoriLess/releases/latest):
-- **`NoriLess_0.2.15_x64-portable.zip`** (**~5.8 MB**) — unzip and double-click `NoriLess.exe` (no install needed)
-- **`NoriLess_0.2.15_x64-setup.exe`** (**~4.5 MB**) — lightweight installer (recommended if you want a desktop shortcut or use an older Windows 10 build missing WebView2)
+- **`NoriLess_0.2.21_x64-portable.zip`** (**~5.8 MB**) — unzip and double-click `NoriLess.exe` (no install needed)
+- **`NoriLess_0.2.21_x64-setup.exe`** (**~4.5 MB**) — lightweight installer (recommended if you want a desktop shortcut or use an older Windows 10 build missing WebView2)
 
 > **Windows tips for first launch:**
 > - Works on both **Windows 10 & Windows 11 (64-bit)**. Windows 11 includes WebView2 out of the box.
