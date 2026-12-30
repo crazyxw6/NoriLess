@@ -215,7 +215,8 @@ export function SettingsModal() {
 }
 
 function ProvidersTab() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
+  const isEn = lang === 'en';
   const providers = useChatStore((s) => s.providers);
   const settings = useChatStore((s) => s.settings);
   const updateProvider = useChatStore((s) => s.updateProvider);
@@ -786,7 +787,7 @@ function ProvidersTab() {
               value={selected.protocol}
               onChange={(protocol) => updateProvider(selected.id, { protocol })}
               options={[
-                { value: 'openai', label: 'OpenAI 兼容（通用）' },
+                { value: 'openai', label: isEn ? 'OpenAI Compatible' : 'OpenAI 兼容（通用）' },
                 { value: 'anthropic', label: 'Anthropic (Claude)' },
                 { value: 'gemini', label: 'Google Gemini' },
               ]}
@@ -795,7 +796,7 @@ function ProvidersTab() {
 
           <div>
             <label className="mb-1 block text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
-              API 地址 (Base URL)
+              {isEn ? 'Base URL' : 'API 地址 (Base URL)'}
             </label>
             <input
               type="text"
@@ -821,10 +822,16 @@ function ProvidersTab() {
                 return (
                   <p className="mt-1.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
                     {selected.protocol === 'openai'
-                      ? '大多数 OpenAI 兼容服务商需以 /v1 结尾（如 https://api.example.com/v1）'
+                      ? isEn
+                        ? 'Most OpenAI-compatible endpoints end with /v1 (e.g. https://api.example.com/v1)'
+                        : '大多数 OpenAI 兼容服务商需以 /v1 结尾（如 https://api.example.com/v1）'
                       : selected.protocol === 'anthropic'
-                        ? '填写站点根地址即可，系统会自动补全 /v1/messages'
-                        : '填写站点根地址即可，系统会自动补全 /v1beta/models/...'}
+                        ? isEn
+                          ? 'Enter the root URL; /v1/messages is appended automatically'
+                          : '填写站点根地址即可，系统会自动补全 /v1/messages'
+                        : isEn
+                          ? 'Enter the root URL; /v1beta/models/... is appended automatically'
+                          : '填写站点根地址即可，系统会自动补全 /v1beta/models/...'}
                   </p>
                 );
               }
@@ -910,7 +917,9 @@ function ProvidersTab() {
           </div>
           {selected.enabled && !selected.apiKey.trim() && !/127\.0\.0\.1|localhost/i.test(selected.baseUrl) && (
             <p className="mt-1 text-[10px] text-amber-600 dark:text-amber-400">
-              提示：此服务商已启用但 API Key 为空（本地 Ollama 可忽略）。
+              {isEn
+                ? 'Note: This provider is enabled with an empty API key (ignore for local Ollama).'
+                : '提示：此服务商已启用但 API Key 为空（本地 Ollama 可忽略）。'}
             </p>
           )}
         </div>
@@ -923,7 +932,13 @@ function ProvidersTab() {
             className="cursor-pointer text-[11px] font-medium transition hover:opacity-80"
             style={{ color: 'var(--text-muted)' }}
           >
-            {headersOpen ? '▾ 隐藏高级：自定义请求头' : '▸ 高级：自定义请求头（可选）'}
+            {headersOpen
+              ? isEn
+                ? '▾ Hide advanced: Custom HTTP headers'
+                : '▾ 隐藏高级：自定义请求头'
+              : isEn
+                ? '▸ Advanced: Custom HTTP headers (optional)'
+                : '▸ 高级：自定义请求头（可选）'}
             {selected.customHeaders && Object.keys(selected.customHeaders).length > 0 && (
               <span className="ml-1.5 rounded px-1.5 py-0.5 text-[10px]" style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}>
                 {Object.keys(selected.customHeaders).length} 项
@@ -990,7 +1005,7 @@ function ProvidersTab() {
         <div className="space-y-2.5 pt-1">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-medium">
-              {t.modelList}（{selected.models.length}）
+              {t.modelList} ({selected.models.length})
             </span>
             <div className="flex flex-wrap items-center gap-1.5">
               <button
@@ -1010,7 +1025,13 @@ function ProvidersTab() {
                   <Activity className="h-3.5 w-3.5" />
                 )}
                 <span>
-                  {batchProgress ? `测试中 ${batchProgress.done}/${batchProgress.total}` : '测试全部'}
+                  {batchProgress
+                    ? isEn
+                      ? `Testing ${batchProgress.done}/${batchProgress.total}`
+                      : `测试中 ${batchProgress.done}/${batchProgress.total}`
+                    : isEn
+                      ? 'Test all'
+                      : '测试全部'}
                 </span>
               </button>
               <button
@@ -1342,7 +1363,7 @@ function ProvidersTab() {
                               title={`${eff.vision ? '支持看图' : '不支持看图'}（${eff.visionSource === 'manual' ? '已手动设置' : '自动识别'}，点击切换）`}
                             >
                               <Eye className="h-2.5 w-2.5" />
-                              <span>看图</span>
+                              <span>{isEn ? 'Vision' : '看图'}</span>
                             </button>
                             <button
                               type="button"
@@ -1358,7 +1379,7 @@ function ProvidersTab() {
                               title={`${eff.reasoning ? '支持推理/深度思考' : '未启用推理'}（${eff.reasoningSource === 'manual' ? '已手动设置' : '自动识别'}，点击切换）`}
                             >
                               <Brain className="h-2.5 w-2.5" />
-                              <span>推理</span>
+                              <span>{isEn ? 'Reasoning' : '推理'}</span>
                             </button>
                           </span>
                         );

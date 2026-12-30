@@ -57,7 +57,7 @@ Clean dark/light UI with official model icons, collapsible reasoning timer, per-
 ### Custom API Providers & Model Management
 Connect OpenAI-compatible, Anthropic Claude, and Google Gemini endpoints or custom relays — toggle `Vision / Reasoning` tags, reorder models, and run single-model or 3-way batch connectivity tests.
 
-![NoriLess custom API providers and model management](docs/screenshots/providers.png?v=0.2.21)
+![NoriLess custom API providers and model management](docs/screenshots/en/providers.png?v=0.2.21)
 
 ### Local Privacy Redaction & Diff Log
 Inspect every masked item side-by-side (masked preview vs. actual outbound payload sent to the vendor), including shape-preserving fake keys, detection rules, and AI reply scanning.
