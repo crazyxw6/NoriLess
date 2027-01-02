@@ -44,10 +44,15 @@
 
 ## 📸 界面预览
 
-### 10 秒看懂本地可逆隐私脱敏
-发往 AI 厂商前自动把密钥、邮箱、手机号、IP、地址换成占位符；回复回来再在本机自动还原，云端全程零原文泄露。
+### 暗色主题：本地脱敏对话 · 对比审计 · 官方与自定义 API
+发往 AI 厂商前自动把密钥、邮箱、手机号、IP 换成占位符，回复回来本机自动还原，支持左右对比审计，并可直接接入 DeepSeek / OpenAI / Claude / Gemini / Ollama 或自定义 API 测速。
 
-![NoriLess 本地可逆隐私脱敏 10 秒演示](docs/screenshots/redaction-demo.gif?v=0.2.21)
+![NoriLess 暗色主题全流程演示：本地脱敏、对比审计与 API 配置](docs/screenshots/noriless-showcase.gif?v=0.2.21)
+
+### 亮色主题：HTML 小游戏生成与内嵌预览
+流式生成单文件 HTML 代码（渐变扫光与语法高亮），点击「预览」即可在对话内安全沙盒直接游玩。
+
+![NoriLess 亮色主题演示：HTML 推箱子小游戏生成与实时预览](docs/screenshots/sokoban-demo-light.gif?v=0.2.21)
 
 ### 纯净对话 & 深度思考折叠
 支持亮/暗/跟随系统主题，内置官方模型图标、自动折叠的思考计时框、隐私脱敏徽章与会话内搜索。

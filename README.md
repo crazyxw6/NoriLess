@@ -44,10 +44,15 @@ No bloated workspaces, no forced accounts, no built-in proxy promos, no telemetr
 
 ## 📸 Screenshots
 
-### Reversible Local Privacy Redaction in 10 Seconds
-Sensitive secrets, emails, phone numbers, IPs, and addresses are replaced with placeholders locally before reaching any LLM vendor — then automatically restored when the reply streams back.
+### Dark Mode — Local Redaction, Diff Audit & Official API Setup
+Paste config/logs safely: secrets, emails, phones, and IPs are swapped for placeholders locally, restored in the reply, audited side-by-side, and connected via official or custom API providers with latency checks.
 
-![NoriLess reversible local privacy redaction 10s demo](docs/screenshots/en/redaction-demo.gif?v=0.2.21)
+![NoriLess dark mode live demo: redaction, diff audit, and official DeepSeek API setup](docs/screenshots/en/noriless-showcase.gif?v=0.2.21)
+
+### Light Mode — Sandboxed HTML Game Generation & Live Preview
+Generate single-file HTML mini-games with shimmer streaming and syntax highlighting, then click **Preview** to play them safely right inside the chat.
+
+![NoriLess light mode live demo: HTML Sokoban generation and live preview](docs/screenshots/en/sokoban-demo-light.gif?v=0.2.21)
 
 ### Pure Chat & Thinking Collapse
 Clean dark/light UI with official model icons, collapsible reasoning timer, per-message privacy badges, and instant search.
